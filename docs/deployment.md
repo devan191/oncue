@@ -6,21 +6,23 @@ Everything runs on one server, at one web address. One script sets it up.
 
 You need Ubuntu 22.04 or newer (or Debian 12) with a public IP address, on x86 or Arm.
 
-| Memory | Good for                                                 |
-| ------ | -------------------------------------------------------- |
-| 1 GB   | Trying it. The script adds swap; the first build is slow |
-| 2 GB   | A few people using it now and then                       |
-| 4 GB   | Comfortable, also with LiveKit on the same server        |
+| Memory | Good for                                          |
+| ------ | ------------------------------------------------- |
+| 1 GB   | Small calls, with LiveKit in the cloud. Tight     |
+| 2 GB   | A few people using it now and then                |
+| 4 GB   | Comfortable, also with LiveKit on the same server |
 
-In use it takes about 600 MB. Building takes about 3 GB for a few minutes.
+In use it takes about 600 MB. The server does not have to build anything: GitHub builds each version, tests it, starts it once and publishes it, and the script downloads that. Only on Arm processors does the script build it itself, which takes about 3 GB for a few minutes. It adds swap if there is too little memory.
 
-[Oracle Cloud's Always Free tier](https://docs.oracle.com/en-us/iaas/Content/FreeTier/freetier_topic-Always_Free_Resources.htm) is enough: choose the shape `VM.Standard.A1.Flex` with Ubuntu. It is often out of capacity, so you may have to try again later. Any small paid server works the same way.
+[Azure for Students](https://azure.microsoft.com/en-us/free/students) needs no card, only a college email address: $100 for a year, and 750 hours a month of a `B2ats_v2` machine (2 cores, 1 GB) on top. The disk and the public IP address come out of the credit. Student accounts can only use a few regions, which the portal lists under Policy, "Allowed resource deployment regions".
+
+[Oracle Cloud's Always Free tier](https://docs.oracle.com/en-us/iaas/Content/FreeTier/freetier_topic-Always_Free_Resources.htm) is enough too, but asks for a card: choose the shape `VM.Standard.A1.Flex` with Ubuntu. It is often out of capacity, so you may have to try again later. Any small paid server works the same way.
 
 Hosts that put free services to sleep do not work: the agent has to be awake before somebody joins.
 
 ## 2. Open the ports
 
-In the provider's firewall (Oracle: the subnet's security list), allow incoming:
+In the provider's firewall (Azure: the machine's network settings; Oracle: the subnet's security list), allow incoming:
 
 | Port               | For                                                  |
 | ------------------ | ---------------------------------------------------- |
@@ -45,7 +47,7 @@ cd oncue
 sudo bash scripts/server.sh
 ```
 
-It asks for the web address, your Deepgram, AssemblyAI (optional) and Groq keys, and where LiveKit should run. It then installs Docker, builds, starts, gets a certificate and prints the address with an **invite code**. People need that code to create an account, so strangers cannot use up your AI credit. Guests only need a meeting link.
+It asks for the web address, your Deepgram, AssemblyAI (optional) and Groq keys, and where LiveKit should run. It then installs Docker, downloads OnCue, starts it, gets a certificate and prints the address with an **invite code**. People need that code to create an account, so strangers cannot use up your AI credit. Guests only need a meeting link.
 
 ### LiveKit: here or in the cloud?
 
@@ -62,6 +64,9 @@ LiveKit Cloud is the easier start. To switch later, edit `.env.prod` as `.env.pr
 ```bash
 # Update
 git pull && sudo bash scripts/server.sh
+
+# Run your own changes instead of the published version
+sudo bash scripts/server.sh --build
 
 # Change a key or the invite code, then run the script again
 sudo nano .env.prod

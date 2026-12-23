@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Puts OnCue on a fresh Ubuntu or Debian server. Run it again to update.
-#   sudo bash scripts/server.sh
+#   sudo bash scripts/server.sh           downloads the version that GitHub built and tested
+#   sudo bash scripts/server.sh --build   builds it here, for example after changing the code
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -25,7 +26,7 @@ install_docker() {
   systemctl enable --now docker
 }
 
-# Building needs about 3 GB for a few minutes. Swap lets a small server do it.
+# Running takes about 600 MB, and building about 3 GB for a few minutes. Swap lets a small server do both.
 add_swap() {
   local have
   have=$(awk '/MemTotal|SwapTotal/ {sum += $2} END {print int(sum / 1024)}' /proc/meminfo)
@@ -124,10 +125,19 @@ open_ports
 [ -s "$ENV_FILE" ] || configure
 
 compose() { docker compose -f docker-compose.prod.yml --env-file "$ENV_FILE" "$@"; }
-say "Building. The first time takes 5 to 20 minutes, depending on the server."
-# One at a time: three builds at once can run a small server out of memory.
-for image in api agent web; do compose build "$image"; done
-compose up -d --remove-orphans
+build() {
+  say "Building. The first time takes 5 to 20 minutes, depending on the server."
+  # One at a time: three builds at once can run a small server out of memory.
+  for image in api agent web; do compose build "$image"; done
+}
+if [ "${1:-}" = --build ]; then
+  build
+else
+  say "Downloading OnCue"
+  # There is no finished version for Arm processors, for example.
+  compose pull api agent web || { say "There is nothing to download for this server, so it is built here."; build; }
+fi
+compose up -d --no-build --remove-orphans
 docker image prune -f >/dev/null
 
 value() { sed -n "s/^$1=//p" "$ENV_FILE"; }

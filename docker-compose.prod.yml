@@ -1,4 +1,5 @@
 # The whole product on one server. `sudo bash scripts/server.sh` fills in .env.prod and starts this.
+# GitHub builds and tests the images, so that a small server only has to download them.
 # Ports: 80 and 443. If you also run LiveKit here: 7881/tcp and 7882/udp.
 x-common: &common
   restart: unless-stopped
@@ -23,10 +24,12 @@ services:
 
   web:
     <<: *common
+    image: ${IMAGES:-ghcr.io/devan191/oncue}-web:${TAG:-latest}
     build: { context: ., target: web }
 
   api:
     <<: *common
+    image: ${IMAGES:-ghcr.io/devan191/oncue}-api:${TAG:-latest}
     build: { context: ., target: api }
     environment:
       <<: [*database, *livekit]
@@ -38,6 +41,7 @@ services:
 
   agent:
     <<: *common
+    image: ${IMAGES:-ghcr.io/devan191/oncue}-agent:${TAG:-latest}
     build: { context: ., target: agent }
     environment:
       <<: [*database, *livekit]
@@ -55,6 +59,7 @@ services:
     depends_on: { migrate: { condition: service_completed_successfully } }
 
   migrate:
+    image: ${IMAGES:-ghcr.io/devan191/oncue}-api:${TAG:-latest}
     build: { context: ., target: api }
     command: ["node", "dist/migrate.js"]
     environment: { <<: *database }
