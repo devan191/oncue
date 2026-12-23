@@ -103,6 +103,17 @@ jobs:
           compose ps -a
           compose logs --tail 60
           exit 1
+      - name: Sign up, and find the name in the page itself
+        # Browsers would hide it if the website could not reach the API: they ask again on their own.
+        run: |
+          curl -fsSk -c cookies -o /dev/null -H 'content-type: application/json' \
+            -d "{\"name\":\"Trial Person\",\"email\":\"trial@example.com\",\"password\":\"$(openssl rand -hex 12)\"}" \
+            https://localhost/api/v1/auth/signup
+          for page in / /meetings; do
+            curl -fsSk -b cookies "https://localhost$page" -o page.html
+            grep -q 'Trial Person' page.html || { echo "$page does not know who is signed in"; exit 1; }
+            echo "$page knows who is signed in"
+          done
       - name: Make it the version that servers download
         run: |
           for target in api agent web; do

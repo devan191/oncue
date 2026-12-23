@@ -26,6 +26,8 @@ services:
     <<: *common
     image: ${IMAGES:-ghcr.io/devan191/oncue}-web:${TAG:-latest}
     build: { context: ., target: web }
+    # Browsers reach the API through Caddy. The website asks it directly while it prepares a page.
+    environment: { API_URL: "http://api:4000" }
 
   api:
     <<: *common
