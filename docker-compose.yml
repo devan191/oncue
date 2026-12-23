@@ -1,0 +1,31 @@
+# What you need for development: a database and a media server. The apps run with `pnpm dev`.
+# Fixed, so that copies of this project in other folders share one database instead of competing for its port.
+name: interject
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: interject
+      POSTGRES_PASSWORD: interject
+      POSTGRES_DB: interject
+    ports: ["127.0.0.1:${POSTGRES_PORT:-5432}:5432"]
+    volumes:
+      - postgres:/var/lib/postgresql/data
+      - ./infra/postgres-init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U interject"]
+      interval: 2s
+      retries: 30
+
+  livekit:
+    image: livekit/livekit-server:v1.9.12
+    command: --config /etc/livekit.yaml --node-ip 127.0.0.1
+    ports:
+      - "127.0.0.1:7880:7880"
+      - "127.0.0.1:7881:7881"
+      - "127.0.0.1:7882:7882/udp"
+    volumes: ["./infra/livekit.dev.yaml:/etc/livekit.yaml:ro"]
+
+volumes:
+  postgres:

@@ -1,0 +1,20 @@
+# One address for everything. Caddy gets and renews the HTTPS certificate by itself.
+{$DOMAIN} {
+	encode zstd gzip
+	header Strict-Transport-Security "max-age=31536000"
+
+	# Metrics are for the private network only.
+	handle /api/metrics {
+		respond 404
+	}
+	handle_path /api/* {
+		reverse_proxy {$API_UPSTREAM:api:4000}
+	}
+	# Call signalling, when this server runs its own LiveKit. Sound and video go straight to ports 7881 and 7882.
+	handle /rtc* {
+		reverse_proxy {$LIVEKIT_UPSTREAM:livekit:7880}
+	}
+	handle {
+		reverse_proxy {$WEB_UPSTREAM:web:3000}
+	}
+}

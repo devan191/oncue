@@ -1,0 +1,10 @@
+# Development only. The key and secret are public: never use this file for a server others can reach.
+port: 7880
+rtc:
+  tcp_port: 7881
+  udp_port: 7882
+  use_external_ip: false
+keys:
+  devkey: devsecret-devsecret-devsecret-devsecret
+logging:
+  level: info

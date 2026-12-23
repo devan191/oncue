@@ -1,0 +1,114 @@
+# Deployment
+
+Everything runs on one server, at one web address. One script sets it up.
+
+## 1. Get a server
+
+You need Ubuntu 22.04 or newer (or Debian 12) with a public IP address, on x86 or Arm.
+
+| Memory | Good for                                                 |
+| ------ | -------------------------------------------------------- |
+| 1 GB   | Trying it. The script adds swap; the first build is slow |
+| 2 GB   | A few people using it now and then                       |
+| 4 GB   | Comfortable, also with LiveKit on the same server        |
+
+In use it takes about 600 MB. Building takes about 3 GB for a few minutes.
+
+[Oracle Cloud's Always Free tier](https://docs.oracle.com/en-us/iaas/Content/FreeTier/freetier_topic-Always_Free_Resources.htm) is enough: choose the shape `VM.Standard.A1.Flex` with Ubuntu. It is often out of capacity, so you may have to try again later. Any small paid server works the same way.
+
+Hosts that put free services to sleep do not work: the agent has to be awake before somebody joins.
+
+## 2. Open the ports
+
+In the provider's firewall (Oracle: the subnet's security list), allow incoming:
+
+| Port               | For                                                  |
+| ------------------ | ---------------------------------------------------- |
+| 22/tcp             | You, over SSH                                        |
+| 80/tcp, 443/tcp    | The website                                          |
+| 7881/tcp, 7882/udp | Sound and video, only if LiveKit runs on this server |
+
+## 3. Get a name
+
+Browsers only allow microphones on https pages, and https needs a name. A free one from [DuckDNS](https://www.duckdns.org) will do; a domain you own needs an A record. Point it at the server's IP address.
+
+Without a name, press Enter when the script asks. It then uses `<your-ip>.sslip.io`.
+
+## 4. Run the script
+
+On the server:
+
+```bash
+sudo apt-get update && sudo apt-get install -y git
+git clone https://github.com/devan191/oncue.git
+cd oncue
+sudo bash scripts/server.sh
+```
+
+It asks for the web address, your Deepgram, AssemblyAI (optional) and Groq keys, and where LiveKit should run. It then installs Docker, builds, starts, gets a certificate and prints the address with an **invite code**. People need that code to create an account, so strangers cannot use up your AI credit. Guests only need a meeting link.
+
+### LiveKit: here or in the cloud?
+
+|                        | LiveKit Cloud                      | On this server                               |
+| ---------------------- | ---------------------------------- | -------------------------------------------- |
+| Cost                   | Free up to a monthly limit         | Nothing extra, but uses the server's traffic |
+| Video                  | Uses up the free gigabytes quickly | Limited by the server                        |
+| Strict office networks | Usually works                      | May block it                                 |
+
+LiveKit Cloud is the easier start. To switch later, edit `.env.prod` as `.env.prod.example` shows and run the script again.
+
+## Looking after it
+
+```bash
+# Update
+git pull && sudo bash scripts/server.sh
+
+# Change a key or the invite code, then run the script again
+sudo nano .env.prod
+
+# See what is going on
+alias prod='sudo docker compose -f docker-compose.prod.yml --env-file .env.prod'
+prod ps
+prod logs --tail 100 -f agent api
+
+# Back up the database
+prod exec -T postgres pg_dump -U interject interject | gzip > backup.sql.gz
+```
+
+Do not delete `.env.prod`: it holds the database password. Database changes are applied before a new version starts, and agents hand their calls over before they stop.
+
+## When something is wrong
+
+| What you see                                       | Likely reason                                                   |
+| -------------------------------------------------- | --------------------------------------------------------------- |
+| The page does not open                             | Port 80 or 443 is closed in the provider's firewall             |
+| The page opens, but the call says "Reconnecting"   | Ports 7881 and 7882 are closed, or the LiveKit address is wrong |
+| Nova never joins, or says a service is unavailable | A key is wrong or used up: `prod logs agent`                    |
+| The script says the name points elsewhere          | The DNS record is wrong or a minute old                         |
+
+## Speaking in your own voice
+
+Optional. The models need about 1 GB of memory and a processor core to themselves while Nova speaks, so the smallest free servers are too small for them.
+
+```bash
+prod exec agent node scripts/voice-setup.mjs
+prod restart agent
+```
+
+They are kept in a volume and survive updates.
+
+## More capacity
+
+Agents are independent, so run more of them: `prod up -d --scale agent=3`. Each takes `AGENT_MAX_SESSIONS` calls. The free AI tiers run out long before one agent does. A call is ended for the agent after `AGENT_MAX_MINUTES`.
+
+## Watching it
+
+`/healthz`, `/readyz` and `/metrics` (Prometheus format) are on the API (4000) and the agent (4100), inside the server only. The API's metrics need `METRICS_TOKEN`.
+
+|                                             |                                                                |
+| ------------------------------------------- | -------------------------------------------------------------- |
+| `interject_agent_reply_seconds`             | Reply delay by stage: `total`, `model`, `voice`                |
+| `interject_agent_barge_ins_total`           | How often the agent is cut off. A rise means it talks too much |
+| `interject_agent_transcribed_seconds_total` | What transcription is costing                                  |
+| `interject_agent_provider_errors_total`     | Failing or exhausted services                                  |
+| `interject_agent_searches_total`            | Web searches. 1,000 a month are free                           |

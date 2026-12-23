@@ -1,0 +1,90 @@
+@import '../styles/ui.css';
+@import '../styles/pages.css';
+@import '../styles/settings.css';
+@import '../styles/call.css';
+@import '../styles/lab.css';
+
+:root {
+  color-scheme: light dark;
+
+  --bg: light-dark(#f5f5f7, #000);
+  --surface: light-dark(#fff, #1c1c1e);
+  --sunken: light-dark(#ececf0, #2c2c2e);
+  --ink: light-dark(#1d1d1f, #f5f5f7);
+  --soft: light-dark(#68686e, #a1a1a8);
+  --line: light-dark(rgb(0 0 0 / 0.1), rgb(255 255 255 / 0.14));
+  --hover: light-dark(rgb(0 0 0 / 0.05), rgb(255 255 255 / 0.08));
+  --glass: light-dark(rgb(255 255 255 / 0.76), rgb(40 40 43 / 0.72));
+  --glass-edge: light-dark(rgb(0 0 0 / 0.08), rgb(255 255 255 / 0.14));
+
+  --blue: light-dark(#0071e3, #0a84ff);
+  --blue-text: light-dark(#0066cc, #4da3ff);
+  --red: light-dark(#e0281c, #ff453a);
+  --red-text: light-dark(#c4160b, #ff6f66);
+  --green-text: light-dark(#157a35, #30d158);
+
+  /* Nova. Warm, so it never reads as a system control. */
+  --nova: light-dark(#d6245e, #ff6d92);
+  --nova-a: #ff2d6f;
+  --nova-b: #ff7a45;
+  --nova-c: #ffc04d;
+  --nova-wash: light-dark(#fdeef2, #35131f);
+
+  /* Voices */
+  --v1: light-dark(#0a66d0, #64a8ff);
+  --v2: light-dark(#17803d, #4cd471);
+  --v3: light-dark(#a85a00, #ffb340);
+  --v4: light-dark(#7a3fd0, #bf8cff);
+  --v5: light-dark(#0b7285, #5ac8dc);
+  --v6: light-dark(#8a5a3b, #cfa283);
+
+  --text: -apple-system, BlinkMacSystemFont, 'Inter Variable', 'Segoe UI', system-ui, sans-serif;
+  /* The curve macOS and iOS use for sheets: quick to start, long to settle. */
+  --settle: cubic-bezier(0.32, 0.72, 0, 1);
+  --shadow: 0 1px 2px rgb(0 0 0 / 0.05), 0 12px 32px -8px rgb(0 0 0 / 0.14);
+  --shadow-window: 0 0 0 1px rgb(0 0 0 / 0.12), 0 40px 90px -24px rgb(0 0 0 / 0.5);
+}
+
+/* A choice made in the settings beats the system's. */
+:root[data-theme='light'] { color-scheme: light; }
+:root[data-theme='dark'] { color-scheme: dark; }
+
+*, *::before, *::after { box-sizing: border-box; }
+* { margin: 0; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  background: var(--bg); color: var(--ink); min-height: 100dvh;
+  font: 400 1rem/1.5 var(--text); font-optical-sizing: auto; letter-spacing: -0.011em;
+  -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale;
+}
+h1, h2, h3 { text-wrap: balance; font-weight: 650; }
+h1 { font-size: clamp(1.75rem, 1.4rem + 1.6vw, 2.5rem); line-height: 1.1; letter-spacing: -0.028em; }
+h2 { font-size: 1.375rem; line-height: 1.2; letter-spacing: -0.02em; }
+h3 { font-size: 1.0625rem; line-height: 1.3; letter-spacing: -0.014em; }
+p { max-width: 68ch; text-wrap: pretty; }
+a { color: var(--blue-text); text-decoration: none; }
+a:hover { text-decoration: underline; text-underline-offset: 0.2em; }
+ul, ol { padding: 0; list-style: none; }
+button, input, select, textarea { font: inherit; color: inherit; letter-spacing: inherit; }
+button { cursor: pointer; }
+button:disabled { cursor: default; }
+svg { flex: none; }
+:focus-visible { outline: 3px solid color-mix(in srgb, var(--blue) 65%, transparent); outline-offset: 2px; }
+
+.soft { color: var(--soft); }
+.small { font-size: 0.875rem; line-height: 1.45; }
+.stack > * + * { margin-top: 1rem; }
+.stack-sm > * + * { margin-top: 0.5rem; }
+.stack-lg > * + * { margin-top: 2.5rem; }
+.row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.625rem; }
+.between { justify-content: space-between; }
+.hidden-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.skip { position: fixed; left: 1rem; top: -4rem; z-index: 100; background: var(--surface); padding: 0.5rem 1rem; border-radius: 10px; }
+.skip:focus { top: 1rem; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
+}
+@media (prefers-reduced-transparency: reduce) {
+  :root { --glass: var(--surface); }
+}

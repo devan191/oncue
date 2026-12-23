@@ -1,0 +1,84 @@
+# The whole product on one server. `sudo bash scripts/server.sh` fills in .env.prod and starts this.
+# Ports: 80 and 443. If you also run LiveKit here: 7881/tcp and 7882/udp.
+x-common: &common
+  restart: unless-stopped
+  logging: { driver: json-file, options: { max-size: "10m", max-file: "5" } }
+
+x-database: &database
+  DATABASE_URL: postgres://interject:${POSTGRES_PASSWORD:?}@postgres:5432/interject
+
+x-livekit: &livekit
+  LIVEKIT_URL: ${LIVEKIT_URL:-ws://livekit:7880}
+  LIVEKIT_API_KEY: ${LIVEKIT_API_KEY:?}
+  LIVEKIT_API_SECRET: ${LIVEKIT_API_SECRET:?}
+
+services:
+  caddy:
+    <<: *common
+    image: caddy:2-alpine
+    ports: ["80:80", "443:443"]
+    environment: { DOMAIN: "${DOMAIN:?}" }
+    volumes: ["./infra/Caddyfile:/etc/caddy/Caddyfile:ro", "caddy:/data"]
+    depends_on: [web, api]
+
+  web:
+    <<: *common
+    build: { context: ., target: web }
+
+  api:
+    <<: *common
+    build: { context: ., target: api }
+    environment:
+      <<: [*database, *livekit]
+      WEB_ORIGIN: https://${DOMAIN}
+      LIVEKIT_PUBLIC_URL: ${LIVEKIT_PUBLIC_URL:-wss://${DOMAIN}}
+      SIGNUP_CODE: ${SIGNUP_CODE:-}
+      METRICS_TOKEN: ${METRICS_TOKEN:-}
+    depends_on: { migrate: { condition: service_completed_successfully } }
+
+  agent:
+    <<: *common
+    build: { context: ., target: agent }
+    environment:
+      <<: [*database, *livekit]
+      DEEPGRAM_API_KEY: ${DEEPGRAM_API_KEY:?}
+      ASSEMBLYAI_API_KEY: ${ASSEMBLYAI_API_KEY:-}
+      ASSEMBLYAI_MODEL: ${ASSEMBLYAI_MODEL:-assemblyai-stt-3-7-realtime-agent}
+      LLM_API_KEY: ${LLM_API_KEY:?}
+      TAVILY_API_KEY: ${TAVILY_API_KEY:-}
+      AGENT_MAX_SESSIONS: ${AGENT_MAX_SESSIONS:-4}
+      AGENT_MAX_MINUTES: ${AGENT_MAX_MINUTES:-120}
+      AGENT_SPECULATIVE: ${AGENT_SPECULATIVE:-false}
+    volumes: ["voices:/app/models/voice"]
+    # Long enough to leave calls cleanly and hand them to another worker.
+    stop_grace_period: 15s
+    depends_on: { migrate: { condition: service_completed_successfully } }
+
+  migrate:
+    build: { context: ., target: api }
+    command: ["node", "dist/migrate.js"]
+    environment: { <<: *database }
+    healthcheck: { disable: true }
+    depends_on: { postgres: { condition: service_healthy } }
+
+  # Only with COMPOSE_PROFILES=livekit. Leave it out when you use LiveKit Cloud.
+  livekit:
+    <<: *common
+    profiles: [livekit]
+    image: livekit/livekit-server:v1.9.12
+    command: --config /etc/livekit.yaml
+    environment: { LIVEKIT_KEYS: "${LIVEKIT_API_KEY}: ${LIVEKIT_API_SECRET}" }
+    ports: ["7881:7881", "7882:7882/udp"]
+    volumes: ["./infra/livekit.prod.yaml:/etc/livekit.yaml:ro"]
+
+  postgres:
+    <<: *common
+    image: postgres:16-alpine
+    environment: { POSTGRES_USER: interject, POSTGRES_PASSWORD: "${POSTGRES_PASSWORD}", POSTGRES_DB: interject }
+    volumes: ["postgres:/var/lib/postgresql/data"]
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -U interject"], interval: 3s, retries: 30 }
+
+volumes:
+  voices:
+  postgres:
+  caddy:

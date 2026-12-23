@@ -1,0 +1,27 @@
+node_modules/
+dist/
+.next/
+.env
+.env.local
+*.log
+coverage/
+test-results/
+playwright-report/
+*.tsbuildinfo
+next-env.d.ts
+apps/web/AGENTS.md
+apps/web/public/vision/
+
+# The project as a download
+*.zip
+
+# Downloaded by pnpm voice:setup
+apps/agent/models/voice/
+
+# Downloaded by pnpm hearing:setup
+apps/agent/models/hearing/
+_to_delete/
+
+# Notes and leftovers on the owner's computer
+HANDOFF.md
+*.bundle

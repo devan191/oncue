@@ -1,0 +1,32 @@
+{
+  "name": "interject",
+  "version": "1.0.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "packageManager": "pnpm@10.28.0",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "pnpm --parallel --filter \"./apps/*\" dev",
+    "dev:scripted": "pnpm --parallel --filter \"./apps/*\" dev:scripted",
+    "preflight": "pnpm --filter @interject/agent preflight",
+    "share": "node scripts/share.mjs",
+    "hearing": "pnpm --filter @interject/agent hearing",
+    "hearing:setup": "pnpm --filter @interject/agent hearing:setup",
+    "voice:setup": "pnpm --filter @interject/agent voice:setup",
+    "build": "pnpm -r build",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm -r test",
+    "lint": "biome check .",
+    "format": "biome check --write .",
+    "bench": "pnpm --filter @interject/engine bench",
+    "db:migrate": "pnpm --filter @interject/db migrate",
+    "e2e:web": "pnpm --filter @interject/web e2e",
+    "e2e:livekit": "pnpm --filter @interject/agent e2e:livekit"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.11"
+  }
+}

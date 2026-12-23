@@ -1,0 +1,10 @@
+.git
+**/node_modules
+**/dist
+**/.next
+**/test-results
+**/playwright-report
+.env*
+!.env.example
+apps/agent/models/voice
+apps/agent/models/hearing

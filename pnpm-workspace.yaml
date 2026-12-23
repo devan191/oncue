@@ -1,0 +1,8 @@
+packages:
+  - "packages/*"
+  - "apps/*"
+onlyBuiltDependencies:
+  - esbuild
+  - onnxruntime-node
+  - sharp
+  - "@biomejs/biome"

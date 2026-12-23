@@ -1,0 +1,44 @@
+{
+  "name": "@interject/agent",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/main.ts",
+    "dev:scripted": "tsx test/scripted-main.ts",
+    "build": "tsup",
+    "start": "node dist/main.js",
+    "typecheck": "tsc -p .",
+    "test": "vitest run --exclude test/livekit.e2e.test.ts",
+    "e2e:livekit": "vitest run test/livekit.e2e.test.ts",
+    "preflight": "tsx src/preflight.ts",
+    "hearing": "tsx src/hearing.ts",
+    "hearing:setup": "tsx src/local/setup.ts",
+    "voice:setup": "node scripts/voice-setup.mjs"
+  },
+  "dependencies": {
+    "@livekit/rtc-node": "^1.2.4",
+    "drizzle-orm": "^0.45.0",
+    "livekit-server-sdk": "^2.14.0",
+    "onnxruntime-node": "^1.23.0",
+    "pg": "^8.16.0",
+    "pino": "^10.0.0",
+    "prom-client": "^15.1.0",
+    "unbzip2-stream": "^1.4.3",
+    "ws": "^8.18.0",
+    "zod": "^4.1.0"
+  },
+  "devDependencies": {
+    "@interject/contracts": "workspace:*",
+    "@interject/db": "workspace:*",
+    "@interject/engine": "workspace:*",
+    "@types/node": "^22.0.0",
+    "@types/pg": "^8.15.0",
+    "@types/ws": "^8.18.0",
+    "pino-pretty": "^13.0.0",
+    "tsup": "^8.5.0",
+    "tsx": "^4.20.0",
+    "typescript": "~5.9.0",
+    "vitest": "^4.0.0"
+  }
+}
