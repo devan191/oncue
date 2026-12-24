@@ -1,4 +1,4 @@
-import type { AgentSettings, MeetingDefaults, Recap, VoiceScore } from '@interject/contracts';
+import type { AgentSettings, MeetingDefaults, Recap, VoiceMaker, VoiceScore } from '@interject/contracts';
 import { sql } from 'drizzle-orm';
 import {
   boolean,
@@ -185,6 +185,10 @@ export const voices = pgTable(
     learning: boolean('learning').notNull().default(false),
     /** The recording the copy is made from, 24 kHz 16-bit mono, chosen from the clips. */
     reference: bytea('reference'),
+    /** What is said in it. Only for a copy made by the online service, which has to know. */
+    referenceWords: text('reference_words'),
+    /** When they agreed that their recordings go to that service. Without it, nothing is ever sent. */
+    onlineAgreedAt: at('online_agreed_at'),
     /** What sets this voice apart from others, for making sure a new clip is really theirs. */
     print: real('print').array(),
     sample: bytea('sample'),
@@ -196,6 +200,12 @@ export const voices = pgTable(
   },
   (t) => [index('voices_status_idx').on(t.status)],
 );
+
+/** How voices can be copied here. Every agent that can says so again and again; old rows count for nothing. */
+export const voiceMakers = pgTable('voice_makers', {
+  maker: text('maker').$type<VoiceMaker>().primaryKey(),
+  seenAt: at('seen_at').notNull().defaultNow(),
+});
 
 export const voiceClips = pgTable(
   'voice_clips',

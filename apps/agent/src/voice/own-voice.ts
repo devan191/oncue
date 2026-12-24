@@ -1,12 +1,14 @@
 import { OUTPUT_RATE } from '../audio/pcm.ts';
 import type { Voice } from '../providers/types.ts';
-import type { VoiceEngine } from './studio.ts';
+import type { VoiceSpeaker } from './studio.ts';
 
 export interface OwnVoiceOptions {
-  engine: VoiceEngine;
+  engine: VoiceSpeaker;
   key: string;
   /** The copy's recording, 24 kHz. */
   reference: Int16Array;
+  /** What is said in it, for an engine that needs to know. */
+  words?: string;
   /** Speaks whenever the copy cannot. */
   fallback: Voice;
   /** Called once, when the copy is not used any more in this call. */
@@ -52,7 +54,7 @@ export class OwnVoice implements Voice {
   private over = false;
 
   constructor(private readonly o: OwnVoiceOptions) {
-    this.ready = o.engine.listen(o.key, o.reference).then(
+    this.ready = o.engine.listen(o.key, o.reference, o.words).then(
       () => true,
       (e: Error) => {
         this.giveUp(e.message);

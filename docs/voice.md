@@ -1,15 +1,33 @@
 # Voices
 
-When Nova stands in for somebody, it can speak with a copy of their voice. Everything here runs on the computer that runs the agent. No recording made for this goes to another company.
+When Nova stands in for somebody, it can speak with a copy of their voice. There are two ways to make it:
+
+|                      | On the computer that runs the agent       | Online, with Fish Audio                                        |
+| -------------------- | ----------------------------------------- | -------------------------------------------------------------- |
+| Used when            | `pnpm voice:setup` was run. Always first  | It was not, and `FISH_API_KEY` is set                          |
+| Recordings go to     | Nobody                                    | Fish Audio, with every sentence, only after a second agreement |
+| Needs                | About 1 GB of memory and a processor core | A free key                                                     |
+| Languages            | English                                   | Many, Hindi too                                                |
+| Learns from meetings | If the person allows it                   | Never                                                          |
+
+With neither, the settings page says that voices cannot be copied here, and records nothing. The rest of this page is about the first way, unless it says otherwise.
 
 ## From recording to speech
 
 1. **Agreement.** Nothing is recorded before the person has agreed, and the first line they read out is that agreement.
 2. **Recording.** Five short lines, as raw 24 kHz audio. The browser checks each one for loudness, distortion and noise.
-3. **Making the copy** (`apps/agent/src/voice/fitting.ts`). The voice model needs one recording of up to 20 seconds, and _which_ 20 seconds matters. The agent builds several, lets each one speak, measures how much the result sounds like the person with a second model that tells speakers apart, and keeps the best. The present copy takes part as well and is replaced only by a clearly better one.
+3. **Making the copy** (`apps/agent/src/voice/fitting.ts`). The voice model needs one recording of up to 14 seconds, and _which_ 14 seconds matters. The agent builds several, lets each one speak, measures how much the result sounds like the person with a second model that tells speakers apart, and keeps the best. The present copy takes part as well and is replaced only by a clearly better one.
 4. **Speaking** (`pocket.ts`). [Pocket TTS](https://arxiv.org/abs/2509.06926) has 100 million parameters and needs no graphics card. It runs in a process of its own, so that the call's audio never waits for it.
 
 If the copy fails, starts too late or cannot keep up with real time, Nova's ordinary voice says the sentence. After the second time it takes over for the rest of the call.
+
+## Online, for servers that are too small
+
+`fish.ts` sends each sentence to [Fish Audio](https://fish.audio), together with up to 18 seconds of the lines the person read and their words. The recording is not registered as a voice there, so no copy waits in an account and there is nothing to delete later. What Fish Audio keeps of a request is governed by [their privacy policy](https://fish.audio/privacy/); the page that asks for agreement says that they may keep it and use it to improve their product.
+
+The two agreements are separate on purpose. Somebody who agreed to a copy made on the server has not agreed to this, so the time of the second one is stored by itself (`voices.online_agreed_at`), and it is part of the database queries that hand out recordings: without it, there is nothing to send. Moments from meetings are never used for it.
+
+Nothing measures how close an online copy is, so the settings page shows no percentage. The default model, `s3-pro-free`, is free under a fair-use limit that Fish Audio does not state. When it is reached, Nova's ordinary voice takes over as described above. How fast and how good it is in a call has not been measured yet.
 
 ## Getting better from meetings
 
@@ -49,4 +67,4 @@ These numbers come from a speaker recognition model and from English test voices
 
 ## A fault in the published export
 
-The ONNX file of the voice encoder contains the length of the recording it was exported with, so it used only the first second of any recording. `pocket.ts` corrects that number when it loads the file. With the recorded sample voices, similarity rose from 0.5 at best to 0.74. `pocket.ts` also makes the model's memory half as large, which gives identical sound a third faster.
+The ONNX file of the voice encoder contains the length of the recording it was exported with, so it used only the first second of any recording. `pocket.ts` corrects that number when it loads the file. With the recorded sample voices, similarity rose from 0.5 at best to 0.74. `pocket.ts` also makes the model's memory much smaller, which is up to twice as fast and sounds as much like the person.

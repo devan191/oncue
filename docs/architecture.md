@@ -97,6 +97,8 @@ Model tokens become sentences, and sentences become audio, all at once. The firs
 
 The agent's log says for every sentence how fast it was made (`spoke with the copied voice`). It speaks English only, and so do the Aura voices.
 
+**Copied online** (`fish.ts`). The local model does not fit on a server with 1 GB, so there a service makes the copy, but only for people who agreed to it separately. Both kinds are a `VoiceSpeaker`, and `OwnVoice` falls back to the ordinary voice for either. An agent writes into `voice_makers` how it can copy voices, and repeats it every two minutes; the API believes it for ten. So the website knows what is possible without asking an agent, and never lets anybody record lines that nothing can use. Details in [voices](voice.md).
+
 ## The meeting room
 
 Tiles are laid out by trying every number of columns and keeping the one that gives the biggest tiles. The browser asks LiveKit only for the video size it is showing, and for none when a tile is off screen.
@@ -122,6 +124,10 @@ The API never talks to a worker directly. It inserts a job in Postgres; a worker
 - **A worker is cut off from the database.** It leaves the call once its lease has expired, so two agents are never active in one room.
 
 _Why not Redis or a broker?_ Postgres is already there, a meeting and its job are stored together, and the load is a few jobs a minute. A partial unique index makes a second live job for the same meeting impossible.
+
+## Updates
+
+GitHub builds and tests each version, starts it once, and only then moves the `latest` tag. The server asks for it, instead of GitHub logging in to the server, so no key to the server is stored at GitHub. `scripts/server-update.sh` reads the commit that is written into the images, waits until all three parts carry the same one, and leaves everything alone while the agent reports a call or gives no answer.
 
 ## When a provider fails
 

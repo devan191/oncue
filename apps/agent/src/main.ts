@@ -12,6 +12,7 @@ import { chooseTranscriber, transcribers } from './providers/stt.ts';
 import { TavilySearch } from './providers/tavily-search.ts';
 import type { Providers } from './providers/types.ts';
 import { LiveKitTransport } from './transport/livekit.ts';
+import { FishVoices } from './voice/fish.ts';
 import { VoiceStudio, voiceInstalled } from './voice/studio.ts';
 import { Worker } from './worker.ts';
 
@@ -53,6 +54,11 @@ if (hearing[0]?.local) {
 const handle = connect(env.DATABASE_URL, { onError: (err) => log.error({ err }, 'idle database connection failed') });
 const vad = await SileroModel.load();
 const studio = voiceInstalled() ? new VoiceStudio() : null;
+const onlineVoices =
+  !studio && env.FISH_API_KEY ? new FishVoices({ apiKey: env.FISH_API_KEY, model: env.FISH_MODEL }) : null;
+if (studio) log.info('voices are copied on this computer');
+else if (onlineVoices) log.info('voices are copied with Fish Audio, for people who agree to that');
+else log.info('voice copies are off: run `pnpm voice:setup` or set FISH_API_KEY');
 const worker = new Worker({
   handle,
   providers,
@@ -74,6 +80,7 @@ const worker = new Worker({
   maxDurationMs: env.AGENT_MAX_MINUTES * 60_000,
   speculative: env.AGENT_SPECULATIVE,
   ...(studio ? { voices: studio } : {}),
+  ...(onlineVoices ? { onlineVoices } : {}),
   log,
 });
 

@@ -60,7 +60,10 @@ jobs:
           target: ${{ matrix.target }}
           push: ${{ github.event_name == 'push' }}
           tags: ghcr.io/${{ github.repository }}-${{ matrix.target }}:${{ github.sha }}
-          labels: org.opencontainers.image.source=https://github.com/${{ github.repository }}
+          # Servers find out from this which version they have downloaded.
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
           provenance: false
           cache-from: type=gha,scope=${{ matrix.target }}
           cache-to: type=gha,mode=max,scope=${{ matrix.target }}

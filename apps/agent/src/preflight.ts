@@ -265,6 +265,8 @@ async function main() {
         (v.pace < 1.1 ? '. That is too slow for a call, so Nova will use its ordinary voice' : ''),
     );
     studio.close();
+  } else if (!voiceInstalled() && env.FISH_API_KEY) {
+    console.log(`  --    Your own voice: copied online with Fish Audio (${env.FISH_MODEL}). Record it to try it`);
   } else if (!voiceInstalled()) console.log('  --    Your own voice: not set up. Optional: pnpm voice:setup');
 
   if (voice && hearing && thinking !== null) {

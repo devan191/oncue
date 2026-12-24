@@ -1,6 +1,7 @@
 'use client';
 
 import {
+  ONLINE_VOICE_SERVICE,
   type UserView,
   VOICE_LINES_NEEDED,
   type VoiceClipView,
@@ -22,8 +23,7 @@ const WORKING = new Set(['queued', 'working']);
 
 /** Teaching Nova the owner's voice: agree, read a few lines, listen, and let it get better from there. */
 export function YourVoice({ user }: { user: UserView }) {
-  const load = useCallback(async () => ({ voice: await api.voice() }), []);
-  const { data, error, reload, show } = useLoad(load, {
+  const { data, error, reload, show } = useLoad(api.voice, {
     key: 'voice',
     poll: (d) => (d.voice && WORKING.has(d.voice.status) ? 1500 : null),
   });
@@ -34,7 +34,8 @@ export function YourVoice({ user }: { user: UserView }) {
   const nova = user.assistant.name;
 
   if (!data) return error ? <p className="problem">{error.message}</p> : null;
-  const { voice } = data;
+  const { voice, maker } = data;
+  const online = maker === 'online';
   const act = async (f: () => Promise<unknown>) => {
     setProblem('');
     try {
@@ -45,22 +46,32 @@ export function YourVoice({ user }: { user: UserView }) {
     await reload();
   };
   const set = (change: Partial<Pick<VoiceView, 'useInStandIn' | 'learning'>>) => {
-    if (voice) show({ voice: { ...voice, ...change } });
+    if (voice) show({ ...data, voice: { ...voice, ...change } });
     void act(() => api.updateVoice(change));
   };
   const busy = voice !== null && WORKING.has(voice.status);
-  const reading = voice !== null && !busy && (recording || !voice.usable);
+  // Recordings made for this server only are never sent anywhere without a second yes.
+  const asked = voice !== null && (!online || voice.onlineAgreed);
+  const reading = asked && maker !== null && !busy && (recording || !voice.usable);
 
   return (
     <>
-      {!voice && <Agreement nova={nova} onAgree={() => act(api.agreeToVoice)} />}
-      {voice && busy && <Making voice={voice} nova={nova} />}
+      {!maker && <Unavailable nova={nova} />}
+      {maker && !asked && (
+        <Agreement
+          nova={nova}
+          online={online}
+          recorded={(voice?.clips.length ?? 0) >= VOICE_LINES_NEEDED}
+          onAgree={() => act(() => api.agreeToVoice(online))}
+        />
+      )}
+      {asked && maker && busy && <Making voice={voice} nova={nova} online={online} />}
       {voice?.status === 'failed' && (
         <p className="problem" role="alert">
           {voice.problem}
         </p>
       )}
-      {voice && reading && (
+      {reading && (
         <Reading
           voice={voice}
           lines={voiceLines(user.name, nova)}
@@ -75,7 +86,7 @@ export function YourVoice({ user }: { user: UserView }) {
           {...(voice.usable ? { onCancel: () => setRecording(false) } : {})}
         />
       )}
-      {voice?.usable && !recording && (
+      {maker && voice?.usable && !recording && (
         <Copy voice={voice} nova={nova} sound={sound} busy={busy} onAgain={() => setRecording(true)} />
       )}
       {problem && (
@@ -83,7 +94,7 @@ export function YourVoice({ user }: { user: UserView }) {
           {problem}
         </p>
       )}
-      {voice?.usable && (
+      {maker && voice?.usable && (
         <section className="card">
           <h2>How it is used</h2>
           <div className="rows">
@@ -93,12 +104,14 @@ export function YourVoice({ user }: { user: UserView }) {
               checked={voice.useInStandIn}
               onChange={(e) => set({ useInStandIn: e.target.checked })}
             />
-            <Switch
-              label="Keep improving from my meetings"
-              hint={`While you are signed in, ${nova} keeps a few of your clearest moments from each meeting, checks that they are really you, and uses them to improve the copy. Nobody else is recorded.`}
-              checked={voice.learning}
-              onChange={(e) => set({ learning: e.target.checked })}
-            />
+            {!online && (
+              <Switch
+                label="Keep improving from my meetings"
+                hint={`While you are signed in, ${nova} keeps a few of your clearest moments from each meeting, checks that they are really you, and uses them to improve the copy. Nobody else is recorded.`}
+                checked={voice.learning}
+                onChange={(e) => set({ learning: e.target.checked })}
+              />
+            )}
           </div>
         </section>
       )}
@@ -111,7 +124,10 @@ export function YourVoice({ user }: { user: UserView }) {
           <div className="set-row">
             <span>
               <b>Delete my voice</b>
-              <small>Removes the copy, every recording and your agreement.</small>
+              <small>
+                Removes the copy, every recording and your agreement.
+                {voice.onlineAgreed && ` Nothing is sent to ${ONLINE_VOICE_SERVICE.name} after that.`}
+              </small>
             </span>
             <button
               type="button"
@@ -139,8 +155,33 @@ export function YourVoice({ user }: { user: UserView }) {
   );
 }
 
-function Agreement({ nova, onAgree }: { nova: string; onAgree: () => void }) {
+function Unavailable({ nova }: { nova: string }) {
+  return (
+    <section className="card voice-intro">
+      <Pebble size={72} mood="idle" />
+      <h2>Not available here</h2>
+      <p className="soft">
+        This server cannot copy voices at the moment. {nova} still stands in for you, in its own voice.
+      </p>
+    </section>
+  );
+}
+
+function Agreement({
+  nova,
+  online,
+  recorded,
+  onAgree,
+}: {
+  nova: string;
+  online: boolean;
+  /** There are enough recordings from before, so agreeing is all that is left to do. */
+  recorded: boolean;
+  onAgree: () => void;
+}) {
   const [agreed, setAgreed] = useState(false);
+  const [sending, setSending] = useState(false);
+  const { name, privacy } = ONLINE_VOICE_SERVICE;
   return (
     <section className="card voice-intro">
       <Pebble size={72} mood="speaking" />
@@ -150,16 +191,42 @@ function Agreement({ nova, onAgree }: { nova: string; onAgree: () => void }) {
         makes a copy that says new things the way you say them.
       </p>
       <ul className="voice-facts">
-        <li>The copy is made and kept where {nova} runs. What you record here does not go to another company.</li>
+        {online ? (
+          <>
+            <li>
+              <b>Your recordings go to another company, {name}.</b> Each time {nova} speaks in your voice, a short
+              recording of you and the words to say are sent there.
+            </li>
+            <li>
+              This uses their free service. They may keep what they receive and use it to improve their product. Read{' '}
+              <a href={privacy} target="_blank" rel="noreferrer">
+                their privacy policy
+              </a>
+              .
+            </li>
+          </>
+        ) : (
+          <li>The copy is made and kept where {nova} runs. What you record here does not go to another company.</li>
+        )}
         <li>{nova} always says that it is an AI and that the voice is a copy.</li>
-        <li>You can delete everything at any time.</li>
+        <li>
+          {online
+            ? `You can delete everything here at any time, and nothing more is sent. What ${name} already has is up to them.`
+            : 'You can delete everything at any time.'}
+        </li>
       </ul>
       <label className="agree">
         <input type="checkbox" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} />
         <span>This is my own voice, and I agree that {nova} may use a copy of it in my meetings.</span>
       </label>
-      <button type="button" className="btn primary" disabled={!agreed} onClick={onAgree}>
-        Start recording
+      {online && (
+        <label className="agree">
+          <input type="checkbox" checked={sending} onChange={(e) => setSending(e.target.checked)} />
+          <span>I agree that my recordings are sent to {name} for this.</span>
+        </label>
+      )}
+      <button type="button" className="btn primary" disabled={!agreed || (online && !sending)} onClick={onAgree}>
+        {recorded ? 'Make my voice' : 'Start recording'}
       </button>
     </section>
   );
@@ -325,7 +392,7 @@ function Reading({
   );
 }
 
-function Making({ voice, nova }: { voice: VoiceView; nova: string }) {
+function Making({ voice, nova, online }: { voice: VoiceView; nova: string; online: boolean }) {
   return (
     <section className="card voice-intro" aria-live="polite">
       <Pebble size={72} mood="thinking" />
@@ -334,9 +401,10 @@ function Making({ voice, nova }: { voice: VoiceView; nova: string }) {
         {voice.problem ||
           (voice.status === 'queued'
             ? `Waiting for ${nova}. If it is in a meeting, that comes first.`
-            : `${nova} tries several versions and keeps the one that sounds most like you. This takes a minute or so.`)}
+            : online
+              ? 'This takes a few seconds.'
+              : `${nova} tries several versions and keeps the one that sounds most like you. This takes a minute or so.`)}
       </p>
-      {voice.problem.includes('voice:setup') && <code className="command">npx pnpm voice:setup</code>}
     </section>
   );
 }
@@ -357,21 +425,26 @@ function Copy({
   busy: boolean;
   onAgain: () => void;
 }) {
-  const percent = Math.round((voice.match ?? 0) * 100);
+  const percent = voice.match === null ? null : Math.round(voice.match * 100);
   return (
     <section className="card copy">
-      <div className="copy-score" role="img" aria-label={`Match: ${percent} percent`}>
-        <svg viewBox="0 0 100 100" aria-hidden="true">
-          <circle cx="50" cy="50" r="44" pathLength="100" />
-          <circle cx="50" cy="50" r="44" pathLength="100" strokeDasharray={`${percent} 100`} />
-        </svg>
-        <b>{percent}%</b>
-      </div>
+      {percent === null ? (
+        <Pebble size={72} mood="speaking" />
+      ) : (
+        <div className="copy-score" role="img" aria-label={`Match: ${percent} percent`}>
+          <svg viewBox="0 0 100 100" aria-hidden="true">
+            <circle cx="50" cy="50" r="44" pathLength="100" />
+            <circle cx="50" cy="50" r="44" pathLength="100" strokeDasharray={`${percent} 100`} />
+          </svg>
+          <b>{percent}%</b>
+        </div>
+      )}
       <div className="stack-sm">
-        <h2>{closeness(voice.match ?? 0)}</h2>
+        <h2>{voice.match === null ? 'Your voice is ready' : closeness(voice.match)}</h2>
         <p className="small soft">
-          Measured by a model that tells speakers apart. 100% would be as close as your own recordings are to each
-          other.
+          {voice.match === null
+            ? `Made with ${ONLINE_VOICE_SERVICE.name}. Listen to it and decide whether it sounds like you.`
+            : 'Measured by a model that tells speakers apart. 100% would be as close as your own recordings are to each other.'}
         </p>
         <div className="row">
           <PlayButton

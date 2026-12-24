@@ -149,7 +149,6 @@
 .voice-facts li::before { content: ''; position: absolute; left: 0.125rem; top: 0.55em; width: 0.375rem; aspect-ratio: 1; border-radius: 50%; background: var(--nova); }
 .agree { display: flex; gap: 0.75rem; align-items: flex-start; padding: 0.875rem 1rem; border-radius: 14px; background: var(--sunken); cursor: pointer; }
 .agree input { flex: none; width: 1.25rem; height: 1.25rem; margin-top: 0.125rem; accent-color: var(--blue); }
-.command { display: block; padding: 0.625rem 0.875rem; border-radius: 10px; background: var(--sunken); font: 500 0.875rem/1.4 ui-monospace, 'SF Mono', Menlo, Consolas, monospace; user-select: all; }
 
 .reading { display: grid; gap: 1rem; }
 .reading-top { display: flex; align-items: center; justify-content: space-between; gap: 1rem; min-height: 2rem; }

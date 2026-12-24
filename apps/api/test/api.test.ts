@@ -39,7 +39,7 @@ beforeAll(async () => {
 });
 afterAll(() => handle.close());
 beforeEach(async () => {
-  await handle.db.execute(sql`truncate users cascade`);
+  await handle.db.execute(sql`truncate users, voice_makers cascade`);
   closed.length = removed.length = muted.length = 0;
   here = [];
   const real = new LiveKitMedia(env);
@@ -56,7 +56,7 @@ beforeEach(async () => {
 });
 
 type Options = { cookie?: string; body?: unknown; origin?: string };
-async function call(method: 'GET' | 'POST' | 'PATCH' | 'DELETE', path: string, o: Options = {}) {
+async function call(method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE', path: string, o: Options = {}) {
   const res = await app.inject({
     method,
     url: `/v1${path}`,
@@ -531,6 +531,42 @@ describe('a copy of your voice', () => {
     expect((await call('DELETE', '/voice', { cookie: me.cookie })).body.voice).toBeNull();
     expect(await handle.db.select().from(schema.voiceClips)).toEqual([]);
     expect(await handle.db.select().from(schema.voices)).toHaveLength(1);
+  });
+  describe('made by an online service', () => {
+    const made = (maker: 'here' | 'online', seenAt = new Date()) =>
+      handle.db.insert(schema.voiceMakers).values({ maker, seenAt });
+    const get = async (cookie: string) => (await call('GET', '/voice', { cookie })).body;
+
+    it('says how voices are copied here, and prefers the way in which nothing leaves the server', async () => {
+      const { cookie } = await signup();
+      expect((await get(cookie)).maker).toBeNull();
+      await made('online');
+      expect((await get(cookie)).maker).toBe('online');
+      await made('here');
+      expect((await get(cookie)).maker).toBe('here');
+      await handle.db.update(schema.voiceMakers).set({ seenAt: new Date(Date.now() - 3_600_000) });
+      expect((await get(cookie)).maker).toBeNull();
+    });
+    it('does not take the first agreement for the second', async () => {
+      await made('online');
+      const { cookie } = await signup();
+      await agree(cookie);
+      for (const line of [0, 1, 2]) await record(cookie, line);
+      expect((await get(cookie)).voice).toMatchObject({ onlineAgreed: false, status: 'empty' });
+      // The recordings are there already, so the second yes is all it takes.
+      const { voice } = (await call('PUT', '/voice', { cookie, body: { agree: true, online: true } })).body;
+      expect(voice).toMatchObject({ onlineAgreed: true, status: 'queued' });
+      expect((await call('PUT', '/voice', { cookie, body: { agree: true, online: false } })).status).toBe(400);
+    });
+    it('does not offer a copy that was made here to the online service', async () => {
+      await made('online');
+      const { cookie } = await signup();
+      await call('PUT', '/voice', { cookie, body: { agree: true, online: true } });
+      await handle.db.update(schema.voices).set({ status: 'ready', reference: Buffer.alloc(8), match: 0.8 });
+      expect((await get(cookie)).voice.usable).toBe(false);
+      await handle.db.update(schema.voices).set({ referenceWords: 'My name is Dhruv.', match: null });
+      expect((await get(cookie)).voice.usable).toBe(true);
+    });
   });
   it('changes only the switches that were sent', async () => {
     const { cookie } = await signup();

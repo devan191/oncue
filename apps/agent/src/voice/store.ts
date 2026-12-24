@@ -1,10 +1,10 @@
-import type { VoiceScore } from '@interject/contracts';
+import { type VoiceMaker, type VoiceScore, voiceLines } from '@interject/contracts';
 import { type Database, JOBS_CHANNEL, schema } from '@interject/db';
 import { and, desc, eq, inArray, isNotNull, ne, sql } from 'drizzle-orm';
-import type { Clip, Fitted } from './fitting.ts';
+import type { Clip, Fitted, FittedOnline } from './fitting.ts';
 import type { Moment } from './listener.ts';
 
-const { voices, voiceClips, users } = schema;
+const { voices, voiceClips, voiceMakers, users } = schema;
 /** About two minutes of the best moments. More would not help, and less is kept of people this way. */
 const KEEP_MOMENTS = 20;
 
@@ -30,6 +30,23 @@ export class VoiceStore {
       .from(voices)
       .where(and(eq(voices.userId, userId), eq(voices.useInStandIn, true)));
     return row?.reference ? fromBytes(row.reference) : null;
+  }
+
+  /** The same for an online service, and only of people who agreed that their recording goes there. */
+  async onlineReference(userId: string): Promise<{ reference: Int16Array; words: string } | null> {
+    const [row] = await this.db
+      .select({ reference: voices.reference, words: voices.referenceWords })
+      .from(voices)
+      .where(and(eq(voices.userId, userId), eq(voices.useInStandIn, true), isNotNull(voices.onlineAgreedAt)));
+    return row?.reference && row.words ? { reference: fromBytes(row.reference), words: row.words } : null;
+  }
+
+  /** Tells the website how voices can be copied here, so that it offers nothing that does not work. */
+  async announce(maker: VoiceMaker): Promise<void> {
+    await this.db
+      .insert(voiceMakers)
+      .values({ maker })
+      .onConflictDoUpdate({ target: voiceMakers.maker, set: { seenAt: sql`now()` } });
   }
 
   /** Whether this person lets Nova learn from meetings, and what to recognise them by. */
@@ -76,7 +93,9 @@ export class VoiceStore {
   }
 
   /** Takes one voice that is waiting to be worked out. A crashed worker's turn runs out by itself. */
-  async claim(leaseMs: number): Promise<string | null> {
+  async claim(leaseMs: number, maker: VoiceMaker = 'here'): Promise<string | null> {
+    // The second half of the promise people are given: nothing is even prepared for sending without their yes.
+    const allowed = maker === 'online' ? sql`and online_agreed_at is not null` : sql``;
     const [row] = await this.db
       .update(voices)
       .set({ status: 'working', leaseExpiresAt: sql`now() + ${leaseMs} * interval '1 millisecond'` })
@@ -84,7 +103,7 @@ export class VoiceStore {
         eq(
           voices.userId,
           sql`(select user_id from voices
-               where status = 'queued' or (status = 'working' and lease_expires_at < now())
+               where (status = 'queued' or (status = 'working' and lease_expires_at < now())) ${allowed}
                order by created_at for update skip locked limit 1)`,
         ),
       )
@@ -110,6 +129,7 @@ export class VoiceStore {
       .select({
         id: voiceClips.id,
         source: voiceClips.source,
+        line: voiceClips.line,
         audio: voiceClips.audio,
         meetingId: voiceClips.meetingId,
         title: schema.meetings.title,
@@ -118,10 +138,15 @@ export class VoiceStore {
       .leftJoin(schema.meetings, eq(schema.meetings.id, voiceClips.meetingId))
       .where(eq(voiceClips.userId, userId))
       .orderBy(voiceClips.line, desc(voiceClips.createdAt));
-    const clips: Clip[] = rows.map((r) => ({ id: r.id, recorded: r.source === 'recorded', audio: fromBytes(r.audio) }));
+    const assistant = voice.assistant?.name ?? 'Nova';
+    const lines = voiceLines(voice.name, assistant);
+    const clips: Clip[] = rows.map((r) => {
+      const words = r.line === null ? undefined : lines[r.line];
+      return { id: r.id, recorded: r.source === 'recorded', audio: fromBytes(r.audio), ...(words ? { words } : {}) };
+    });
     return {
       name: voice.name,
-      assistant: voice.assistant?.name ?? 'Nova',
+      assistant,
       current: voice.reference ? fromBytes(voice.reference) : null,
       clips,
       latestMeeting: rows.find((r) => r.source === 'meeting')?.title ?? null,
@@ -137,6 +162,7 @@ export class VoiceStore {
         status: 'ready',
         problem: '',
         reference: toBytes(f.reference),
+        referenceWords: null,
         print: [...f.print],
         sample: toBytes(f.sample),
         match: f.match,
@@ -147,6 +173,24 @@ export class VoiceStore {
           with ordinality as t(e, n) order by n desc limit 60) as latest)`,
       })
       .where(and(eq(voices.userId, userId), eq(voices.status, 'working')))
+      .returning({ userId: voices.userId });
+    return rows.length > 0;
+  }
+
+  async saveOnline(userId: string, f: FittedOnline): Promise<boolean> {
+    const rows = await this.db
+      .update(voices)
+      .set({
+        status: 'ready',
+        problem: '',
+        reference: toBytes(f.reference),
+        referenceWords: f.words,
+        sample: toBytes(f.sample),
+        print: null,
+        match: null,
+        version: sql`${voices.version} + 1`,
+      })
+      .where(and(eq(voices.userId, userId), eq(voices.status, 'working'), isNotNull(voices.onlineAgreedAt)))
       .returning({ userId: voices.userId });
     return rows.length > 0;
   }

@@ -30,7 +30,7 @@ beforeAll(async () => {
   queue = new JobQueue(handle.db);
 });
 afterAll(() => handle.close());
-beforeEach(() => handle.db.execute(sql`truncate users cascade`));
+beforeEach(() => handle.db.execute(sql`truncate users, voice_makers cascade`));
 afterEach(async () => {
   await Promise.all(workers.splice(0).map((w) => w.stop()));
 });
@@ -189,11 +189,71 @@ describe('Worker', () => {
       expect(v?.history).toHaveLength(1);
       expect(v?.sample?.length).toBeGreaterThan(1000);
     });
-    it('says what is missing when the models are not installed', async () => {
+    it('says so when voices cannot be copied here', async () => {
       const { userId } = await person();
       await worker();
       await until(async () => (await voice(userId))?.problem, 'an explanation');
-      expect(await voice(userId)).toMatchObject({ status: 'queued', problem: expect.stringContaining('voice:setup') });
+      expect(await voice(userId)).toMatchObject({ status: 'queued', problem: expect.stringContaining('not set up') });
+      expect(await handle.db.select().from(schema.voiceMakers)).toEqual([]);
+    });
+    describe('with an online service', () => {
+      /** Remembers everything that would have left this server. */
+      class Service extends PitchEngine {
+        readonly received: string[] = [];
+        override async listen(key: string, recording: Int16Array, words = ''): Promise<void> {
+          this.received.push(words);
+          await super.listen(key, recording);
+        }
+      }
+      const agreeOnline = (userId: string) =>
+        handle.db.update(voices).set({ onlineAgreedAt: new Date() }).where(eq(voices.userId, userId));
+
+      it('touches no recording of somebody who agreed only to copies made here', async () => {
+        const no = await person();
+        const yes = await person();
+        await agreeOnline(yes.userId);
+        const service = new Service();
+        await worker({ onlineVoices: service });
+        await until(async () => (await voice(yes.userId))?.status === 'ready', 'the voice of the one who agreed');
+        await sleep(100);
+        expect(await voice(no.userId)).toMatchObject({ status: 'queued', version: 0, sample: null });
+        expect(service.received).toHaveLength(1);
+      });
+      it('makes a copy from the lines that were read, with their words', async () => {
+        const { userId } = await person();
+        await agreeOnline(userId);
+        const service = new Service();
+        await worker({ onlineVoices: service });
+        await until(async () => (await voice(userId))?.status === 'ready', 'the voice');
+        const v = await voice(userId);
+        expect(v).toMatchObject({ version: 1, match: null, print: null });
+        expect(v?.referenceWords).toContain('My name is Dhruv, and I agree');
+        expect(service.received).toEqual([v?.referenceWords]);
+        // Forgotten as soon as it is not needed.
+        expect(service.known.size).toBe(0);
+        expect(await handle.db.select().from(schema.voiceMakers)).toMatchObject([{ maker: 'online' }]);
+      });
+      it('speaks with it in a call only while the agreement stands', async () => {
+        const { userId } = await person();
+        await agreeOnline(userId);
+        await worker({ onlineVoices: new Service() });
+        await until(async () => (await voice(userId))?.status === 'ready', 'the voice');
+        const store = new VoiceStore(handle.db);
+        expect((await store.onlineReference(userId))?.words).toContain('Dhruv');
+        await handle.db.update(voices).set({ useInStandIn: false });
+        expect(await store.onlineReference(userId)).toBeNull();
+        await handle.db.update(voices).set({ useInStandIn: true, onlineAgreedAt: null });
+        expect(await store.onlineReference(userId)).toBeNull();
+      });
+      it('is not used where voices can be copied without it', async () => {
+        const { userId } = await person();
+        await agreeOnline(userId);
+        const service = new Service();
+        await worker({ voices: new PitchEngine(), onlineVoices: service });
+        await until(async () => (await voice(userId))?.status === 'ready', 'the voice');
+        expect(service.received).toEqual([]);
+        expect(await handle.db.select().from(schema.voiceMakers)).toMatchObject([{ maker: 'here' }]);
+      });
     });
     it('explains recordings that cannot be used', async () => {
       const { userId } = await person();

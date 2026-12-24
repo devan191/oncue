@@ -24,7 +24,14 @@ export const VOICE_LINES_NEEDED = 3;
 export const VOICE_STATUSES = ['empty', 'queued', 'working', 'ready', 'failed'] as const;
 export type VoiceStatus = (typeof VOICE_STATUSES)[number];
 
-export const VoiceConsentBody = z.object({ agree: z.literal(true) });
+/**
+ * Where voices are copied: on the computer that runs the agent, or with an online service on servers that are
+ * too small for the model. The second needs an agreement of its own, because recordings then leave the server.
+ */
+export type VoiceMaker = 'here' | 'online';
+export const ONLINE_VOICE_SERVICE = { name: 'Fish Audio', privacy: 'https://fish.audio/privacy/' };
+
+export const VoiceConsentBody = z.object({ agree: z.literal(true), online: z.literal(true).optional() });
 export const UpdateVoiceBody = z.object({
   useInStandIn: z.boolean().optional(),
   learning: z.boolean().optional(),
@@ -62,8 +69,11 @@ export interface VoiceView {
   /** Why it failed or is waiting, in words for the person. */
   problem: string;
   agreedAt: string;
+  /** They also agreed that their recordings go to the online service. */
+  onlineAgreed: boolean;
   useInStandIn: boolean;
   learning: boolean;
+  /** Null for a copy made online: nothing here can measure it. */
   match: number | null;
   /** There is a copy to listen to and to use. Stays true while a better one is being worked out. */
   usable: boolean;
@@ -71,4 +81,9 @@ export interface VoiceView {
   version: number;
   history: VoiceScore[];
   clips: VoiceClipView[];
+}
+export interface VoiceResponse {
+  voice: VoiceView | null;
+  /** Null if voices cannot be copied on this server at the moment. */
+  maker: VoiceMaker | null;
 }

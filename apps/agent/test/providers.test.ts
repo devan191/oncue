@@ -16,7 +16,8 @@ import {
   type TranscriptEvent,
 } from '../src/providers/types.ts';
 import { WhisperTranscriber } from '../src/providers/whisper-stt.ts';
-import { silence, sleep, until } from './helpers.ts';
+import { FishVoices, pack } from '../src/voice/fish.ts';
+import { humming, silence, sleep, until } from './helpers.ts';
 
 /** Stand-ins for the real services that speak the same protocols, as documented by each provider. */
 const cleanup: Array<() => unknown> = [];
@@ -342,6 +343,83 @@ describe('a transcriber in reserve', () => {
     // Others do not even try for now.
     open();
     expect(made[2]?.which).toBe('second');
+  });
+});
+
+describe('Fish Audio voice copies', () => {
+  const words = 'My name is Dhruv.';
+  const said = async (voices: FishVoices, text = 'Hello', signal = new AbortController().signal) => {
+    let n = 0;
+    for await (const c of voices.speak('k', text, { signal })) n += c.length;
+    return n;
+  };
+
+  it('packs a request the way MessagePack describes it', () => {
+    // Checked by hand against https://github.com/msgpack/msgpack/blob/master/spec.md
+    expect(pack({ a: [1, 'é', Buffer.from([255])] }).toString('hex')).toBe(
+      ['df00000001', 'db0000000161', 'dd00000003', 'ce00000001', 'db00000002c3a9', 'c600000001ff'].join(''),
+    );
+  });
+  it('sends the recording with its words, and plays what comes back', async () => {
+    let seen: { headers: IncomingMessage['headers']; body: Buffer } | undefined;
+    const url = await http((req, res, body) => {
+      seen = { headers: req.headers, body: Buffer.from(body, 'latin1') };
+      res.write(Buffer.alloc(481));
+      res.end(Buffer.alloc(479));
+    });
+    const voices = new FishVoices({ apiKey: 'secret', model: 's3-pro-free', url });
+    const recording = humming(150, 2);
+    await voices.listen('k', recording, words);
+    expect(await said(voices)).toBe(480);
+    expect(seen?.headers).toMatchObject({
+      authorization: 'Bearer secret',
+      model: 's3-pro-free',
+      'content-type': 'application/msgpack',
+    });
+    expect(seen?.body.includes(words)).toBe(true);
+    expect(seen?.body.includes('RIFF')).toBe(true);
+    expect(seen?.body.length).toBeGreaterThan(recording.length * 2);
+  });
+  it('knows nothing any more once a voice is forgotten, and refuses one without its words', async () => {
+    let asked = 0;
+    const url = await http((_req, res) => {
+      asked++;
+      res.end(Buffer.alloc(960));
+    });
+    const voices = new FishVoices({ apiKey: 'k', model: 'm', url });
+    await expect(voices.listen('k', humming(150, 2))).rejects.toThrow('words');
+    await expect(said(voices)).rejects.toThrow('not known');
+    await voices.listen('k', humming(150, 2), words);
+    voices.forget('k');
+    await expect(said(voices)).rejects.toThrow('not known');
+    expect(asked).toBe(0);
+  });
+  it('tries once more when the service is busy, and then says what is wrong', async () => {
+    let asked = 0;
+    const url = await http((_req, res) => {
+      asked++;
+      res.writeHead(429).end('slow down');
+    });
+    const voices = new FishVoices({ apiKey: 'k', model: 'm', url });
+    await voices.listen('k', humming(150, 2), words);
+    await expect(said(voices)).rejects.toMatchObject({ status: 429, message: expect.stringContaining('slow down') });
+    expect(asked).toBe(2);
+  });
+  it('stops the download when somebody interrupts', async () => {
+    let closed = false;
+    const url = await http((_req, res) => {
+      const t = setInterval(() => res.write(Buffer.alloc(480)), 10);
+      res.on('close', () => {
+        closed = true;
+        clearInterval(t);
+      });
+    });
+    const voices = new FishVoices({ apiKey: 'k', model: 'm', url });
+    await voices.listen('k', humming(150, 2), words);
+    const abort = new AbortController();
+    setTimeout(() => abort.abort(), 60);
+    await expect(said(voices, 'Hello', abort.signal)).rejects.toThrow();
+    await until(() => closed, 'the connection to close');
   });
 });
 

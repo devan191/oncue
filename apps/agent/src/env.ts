@@ -50,6 +50,10 @@ const Env = z
     /** Without it, the agent cannot look anything up. */
     TAVILY_API_KEY: z.string().trim().default(''),
 
+    /** Copies voices online when the voice models are not installed here. Recordings of people who agree go there. */
+    FISH_API_KEY: z.string().trim().default(''),
+    FISH_MODEL: z.string().default('s3-pro-free'),
+
     AGENT_MAX_SESSIONS: z.coerce.number().int().min(1).default(4),
     /** The agent leaves a call after this long, so a forgotten tab cannot use up your credit. */
     AGENT_MAX_MINUTES: z.coerce.number().int().min(5).default(120),

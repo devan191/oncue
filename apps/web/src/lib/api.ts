@@ -11,7 +11,7 @@ import type {
   UpdateMeetingInput,
   UpdateVoiceInput,
   UserView,
-  VoiceView,
+  VoiceResponse,
   WaitingGuest,
 } from '@interject/contracts';
 
@@ -103,8 +103,8 @@ export const api = {
   waiting: (id: string) => call<{ waiting: WaitingGuest[] }>('GET', `/meetings/${id}/waiting`).then((r) => r.waiting),
   admit: (id: string, admissionId: string, admit: boolean) =>
     call('POST', `/meetings/${id}/waiting/${admissionId}`, { admit }),
-  voice: () => call<{ voice: VoiceView | null }>('GET', '/voice').then((r) => r.voice),
-  agreeToVoice: () => call('PUT', '/voice', { agree: true }),
+  voice: () => call<VoiceResponse>('GET', '/voice'),
+  agreeToVoice: (online = false) => call('PUT', '/voice', { agree: true, ...(online ? { online } : {}) }),
   updateVoice: (b: UpdateVoiceInput) => call('PATCH', '/voice', b),
   addVoiceLine: (line: number, recording: Blob) => call('POST', `/voice/clips?line=${line}`, recording),
   removeVoiceClip: (id: string) => call('DELETE', `/voice/clips/${id}`),

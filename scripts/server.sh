@@ -2,6 +2,7 @@
 # Puts OnCue on a fresh Ubuntu or Debian server. Run it again to update.
 #   sudo bash scripts/server.sh           downloads the version that GitHub built and tested
 #   sudo bash scripts/server.sh --build   builds it here, for example after changing the code
+# It also sets up daily backups, and automatic updates unless it builds here.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -52,6 +53,25 @@ open_ports() {
   if command -v netfilter-persistent >/dev/null; then netfilter-persistent save >/dev/null; fi
 }
 
+# Backups every day, and new versions by themselves. Someone who builds here has their own version, so not for them.
+schedule() {
+  local at=$PWD/scripts
+  unit() { # unit NAME "what it does" "when"
+    printf '[Unit]\nDescription=%s\nAfter=docker.service network-online.target\nWants=network-online.target\n\n[Service]\nType=oneshot\nExecStart=/bin/bash "%s/server-%s.sh"\n' \
+      "$2" "$at" "$1" >"/etc/systemd/system/oncue-$1.service"
+    printf '[Unit]\nDescription=%s\n\n[Timer]\n%b\n\n[Install]\nWantedBy=timers.target\n' "$2" "$3" >"/etc/systemd/system/oncue-$1.timer"
+  }
+  unit backup "Save the OnCue database" "OnCalendar=*-*-* 21:00:00 UTC\nPersistent=true"
+  unit update "Install a new version of OnCue" "OnBootSec=5min\nOnUnitInactiveSec=10min"
+  systemctl daemon-reload
+  systemctl enable -q --now oncue-backup.timer
+  if [ "$1" = --build ]; then
+    systemctl disable -q --now oncue-update.timer
+  else
+    systemctl enable -q --now oncue-update.timer
+  fi
+}
+
 # ----------------------------------------------------------------- questions
 ask() { # ask VARIABLE "question" [hidden]
   local answer
@@ -71,7 +91,7 @@ need() { # like ask, but insists
 }
 
 configure() {
-  local ip DOMAIN='' DEEPGRAM='' ASSEMBLY='' GROQ='' TAVILY='' LK_URL='' LK_KEY='' LK_SECRET='' CODE=''
+  local ip DOMAIN='' DEEPGRAM='' ASSEMBLY='' GROQ='' TAVILY='' FISH='' LK_URL='' LK_KEY='' LK_SECRET='' CODE=''
   ip=$(curl -4fsS --max-time 10 https://api.ipify.org || true)
   say "Setting up. Keys stay in $ENV_FILE on this server and are not shown as you paste them."
 
@@ -90,6 +110,7 @@ configure() {
   ask ASSEMBLY "AssemblyAI API key, for more accurate transcripts (Enter to do without)" hidden
   need GROQ "Groq API key" hidden
   ask TAVILY "Tavily API key, so that Nova can search the web (Enter to do without)" hidden
+  ask FISH "Fish Audio API key, so that Nova can speak in the voices of people who agree (Enter to do without)" hidden
   ask LK_URL "LiveKit Cloud address, wss://… (Enter to run LiveKit on this server)"
   if [ -n "$LK_URL" ]; then
     LK_URL=wss://${LK_URL#*://}
@@ -105,6 +126,7 @@ configure() {
     echo "ASSEMBLYAI_API_KEY=$ASSEMBLY"
     echo "LLM_API_KEY=$GROQ"
     echo "TAVILY_API_KEY=$TAVILY"
+    echo "FISH_API_KEY=$FISH"
     if [ -n "$LK_URL" ]; then
       printf 'LIVEKIT_URL=%s\nLIVEKIT_PUBLIC_URL=%s\nLIVEKIT_API_KEY=%s\nLIVEKIT_API_SECRET=%s\n' "$LK_URL" "$LK_URL" "$LK_KEY" "$LK_SECRET"
     else
@@ -132,13 +154,14 @@ build() {
 }
 if [ "${1:-}" = --build ]; then
   build
-else
+elif [ "${1:-}" != --update ]; then # an update has downloaded it already
   say "Downloading OnCue"
   # There is no finished version for Arm processors, for example.
   compose pull api agent web || { say "There is nothing to download for this server, so it is built here."; build; }
 fi
 compose up -d --no-build --remove-orphans
 docker image prune -f >/dev/null
+if command -v systemctl >/dev/null; then schedule "${1:-}"; fi
 
 value() { sed -n "s/^$1=//p" "$ENV_FILE"; }
 domain=$(value DOMAIN)
@@ -146,8 +169,11 @@ say "Waiting for https://$domain"
 for _ in $(seq 60); do
   if curl -fsS --max-time 5 "https://$domain/api/readyz" >/dev/null 2>&1; then
     say "It is live: https://$domain"
-    echo "Invite code for creating accounts: $(value SIGNUP_CODE)"
-    echo "Guests only need a meeting link."
+    # Automatic updates write to the system log, where the code does not belong.
+    if [ "${1:-}" != --update ]; then
+      echo "Invite code for creating accounts: $(value SIGNUP_CODE)"
+      echo "Guests only need a meeting link."
+    fi
     exit 0
   fi
   sleep 3

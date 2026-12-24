@@ -4,15 +4,19 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { fullSpeed } from './full-speed.ts';
 
-/** Copies voices. Real work happens elsewhere; tests use a stand-in. */
-export interface VoiceEngine {
-  /** Learns a voice from a recording (24 kHz) and remembers it under `key`. */
-  listen(key: string, recording: Int16Array): Promise<void>;
+/** Speaks with a copied voice. */
+export interface VoiceSpeaker {
+  /** Learns a voice from a recording (24 kHz) and remembers it under `key`. An online service needs its words too. */
+  listen(key: string, recording: Int16Array, words?: string): Promise<void>;
   /** 24 kHz sound, handed over as it is made. */
   speak(key: string, text: string, options?: { signal?: AbortSignal; onStart?: () => void }): AsyncIterable<Int16Array>;
+  forget(key: string): void;
+}
+
+/** Copies voices on this computer, and can tell them apart. Tests use a stand-in. */
+export interface VoiceEngine extends VoiceSpeaker {
   /** What sets this voice apart, as numbers. */
   embed(recording: Int16Array): Promise<Float32Array>;
-  forget(key: string): void;
 }
 
 export type Request =

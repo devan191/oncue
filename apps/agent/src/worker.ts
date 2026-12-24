@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { hostname } from 'node:os';
-import { USER_IDENTITY_PREFIX } from '@interject/contracts';
+import { USER_IDENTITY_PREFIX, type VoiceMaker } from '@interject/contracts';
 import { type DatabaseHandle, JOBS_CHANNEL, type Job, type JobKind, JobQueue } from '@interject/db';
 import type pg from 'pg';
 import type { Logger } from 'pino';
@@ -11,12 +11,12 @@ import { writeRecap } from './recap.ts';
 import { MeetingSession } from './session/session.ts';
 import { type MeetingRow, MeetingStore, TurnWriter } from './store.ts';
 import type { MeetingTransport } from './transport/types.ts';
-import { fitVoice, SAME_PERSON, VoiceProblem } from './voice/fitting.ts';
+import { fitOnline, fitVoice, SAME_PERSON, VoiceProblem } from './voice/fitting.ts';
 import type { Moment } from './voice/listener.ts';
 import { OwnVoice } from './voice/own-voice.ts';
 import { similarity } from './voice/speaker.ts';
 import { type Learner, VoiceStore } from './voice/store.ts';
-import type { VoiceEngine } from './voice/studio.ts';
+import type { VoiceEngine, VoiceSpeaker } from './voice/studio.ts';
 
 export interface WorkerOptions {
   handle: DatabaseHandle;
@@ -25,8 +25,10 @@ export interface WorkerOptions {
   createTransport: (meeting: MeetingRow) => MeetingTransport;
   maxSessions: number;
   speculative: boolean;
-  /** Absent if the voice models are not installed: then everybody hears the ordinary voice. */
+  /** Absent if the voice models are not installed. */
   voices?: VoiceEngine;
+  /** Copies voices with a service instead, for people who agreed to that. Not used if the models are installed. */
+  onlineVoices?: VoiceSpeaker;
   log: Logger;
   leaseMs?: number;
   pollMs?: number;
@@ -35,6 +37,8 @@ export interface WorkerOptions {
 }
 
 const VOICE_LEASE_MS = 60_000;
+/** The website stops offering a copy when nobody has said for ten minutes that they can make one. */
+const ANNOUNCE_MS = 120_000;
 
 /**
  * Takes jobs from Postgres: attend a call, or write a recap. Run as many workers as you like; each
@@ -50,6 +54,7 @@ export class Worker {
   private readonly leaseMs: number;
   private listener: pg.PoolClient | null = null;
   private timer: NodeJS.Timeout | null = null;
+  private announcing: NodeJS.Timeout | null = null;
   private polling = false;
   private again = false;
   private stopping = false;
@@ -65,8 +70,19 @@ export class Worker {
     return [...this.running.values()].filter((r) => r.kind === 'attend').length;
   }
 
+  private get maker(): VoiceMaker | null {
+    return this.o.voices ? 'here' : this.o.onlineVoices ? 'online' : null;
+  }
+
   async start(): Promise<void> {
     await this.listen();
+    const { maker } = this;
+    if (maker) {
+      const announce = () =>
+        this.voices.announce(maker).catch((err) => this.o.log.warn({ err }, 'could not say that voices work here'));
+      this.announcing = setInterval(announce, ANNOUNCE_MS);
+      await announce();
+    }
     // Notifications make it instant; polling makes it certain.
     this.timer = setInterval(() => {
       if (!this.listener) void this.listen();
@@ -241,16 +257,22 @@ export class Worker {
   // ------------------------------------------------------------------ voices
 
   private async ownVoice(meeting: MeetingRow, log: Logger, onGiveUp: () => void): Promise<OwnVoice | null> {
-    if (meeting.agent.mode !== 'delegate' || !this.o.voices) return null;
-    const reference = await this.voices.reference(meeting.ownerId).catch((err) => {
+    const engine = this.o.voices ?? this.o.onlineVoices;
+    if (meeting.agent.mode !== 'delegate' || !engine) return null;
+    const load = async () => {
+      if (!this.o.voices) return this.voices.onlineReference(meeting.ownerId);
+      const reference = await this.voices.reference(meeting.ownerId);
+      return reference && { reference };
+    };
+    const voice = await load().catch((err) => {
       log.warn({ err }, 'could not load the voice');
       return null;
     });
-    if (!reference) return null;
+    if (!voice) return null;
     return new OwnVoice({
-      engine: this.o.voices,
+      engine,
       key: `call-${meeting.id}`,
-      reference,
+      ...voice,
       fallback: this.o.providers.voice,
       onSpoken: ({ pace, heldMs }) =>
         log.info({ pace: Math.round(pace * 100) / 100, heldMs: Math.round(heldMs) }, 'spoke with the copied voice'),
@@ -278,22 +300,23 @@ export class Worker {
 
   /** Works out one waiting voice. Calls come first: it stops between steps while one is going on. */
   private async fitNext(): Promise<void> {
-    const { voices: engine } = this.o;
+    const { maker } = this;
     if (this.fitting) return;
-    if (!engine) {
-      await this.voices.explainWaiting('The voice models are not installed yet. Run: npx pnpm voice:setup');
+    if (!maker) {
+      await this.voices.explainWaiting('Voice copies are not set up on this server.');
       return;
     }
     if (this.sessions > 0) return;
-    const userId = await this.voices.claim(VOICE_LEASE_MS);
+    const userId = await this.voices.claim(VOICE_LEASE_MS, maker);
     if (!userId) return;
-    this.fitting = this.fit(engine, userId, this.o.log.child({ kind: 'voice' })).finally(() => {
+    this.fitting = this.fit(userId, this.o.log.child({ kind: 'voice' })).finally(() => {
       this.fitting = null;
       void this.poll();
     });
   }
 
-  private async fit(engine: VoiceEngine, userId: string, log: Logger): Promise<void> {
+  private async fit(userId: string, log: Logger): Promise<void> {
+    const { voices: engine, onlineVoices: online } = this.o;
     const started = Date.now();
     const heartbeat = setInterval(
       () => void this.voices.renew(userId, VOICE_LEASE_MS).catch(() => {}),
@@ -302,9 +325,16 @@ export class Worker {
     try {
       const m = await this.voices.material(userId);
       if (!m) return;
+      const introduction = `Hi, this is ${m.assistant}, an AI standing in for ${m.name}. You are hearing a copy of their voice.`;
+      if (!engine) {
+        if (!online) return;
+        const saved = await this.voices.saveOnline(userId, await fitOnline(online, m.clips, introduction));
+        log.info({ saved, ms: Date.now() - started }, 'worked out a voice with the online service');
+        return;
+      }
       const fitted = await fitVoice(engine, m.clips, {
         current: m.current,
-        introduction: `Hi, this is ${m.assistant}, an AI standing in for ${m.name}. You are hearing a copy of their voice.`,
+        introduction,
         pause: async () => {
           while (this.sessions > 0 && !this.stopping) await new Promise((r) => setTimeout(r, 1000));
           if (this.stopping) throw new Error('stopping');
@@ -346,6 +376,7 @@ export class Worker {
   async stop(): Promise<void> {
     this.stopping = true;
     if (this.timer) clearInterval(this.timer);
+    if (this.announcing) clearInterval(this.announcing);
     this.listener?.release(true);
     this.listener = null;
     for (const r of this.running.values()) r.handBack();

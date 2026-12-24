@@ -96,6 +96,31 @@ test('a profile, an appearance, a new password and an end', async ({ page }) => 
   await expect(page).toHaveURL(/login/);
 });
 
+test('a voice leaves the server only after a second yes', async ({ page }) => {
+  // The rest of the answer is real. Only how this server copies voices is made up.
+  let maker: 'online' | null = 'online';
+  await page.route('**/v1/voice', async (route) => {
+    const res = await route.fetch();
+    await route.fulfill({ response: res, json: { ...(await res.json()), maker } });
+  });
+  await signUp(page, 'Vera', '/settings/voice');
+  const begin = page.getByRole('button', { name: 'Start recording' });
+  await expect(page.getByText('Your recordings go to another company, Fish Audio.')).toBeVisible();
+  await expect(page.getByRole('link', { name: 'their privacy policy' })).toHaveAttribute('href', /fish\.audio/);
+  await page.getByRole('checkbox', { name: /This is my own voice/ }).check();
+  await expect(begin).toBeDisabled();
+  await page.getByRole('checkbox', { name: /my recordings are sent to Fish Audio/ }).check();
+  await begin.click();
+  await expect(page.getByRole('button', { name: 'Record this line' })).toBeVisible();
+
+  maker = null;
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'Not available here' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Record this line' })).toHaveCount(0);
+  // What is there can always be deleted.
+  await expect(page.getByRole('button', { name: 'Delete…' })).toBeVisible();
+});
+
 test('recent meetings are in the order of the times they show', async ({ page }) => {
   await signUp(page, 'Order', '/meetings');
   await expect(page.getByText('is ready for its first meeting')).toBeVisible();

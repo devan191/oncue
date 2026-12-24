@@ -337,6 +337,8 @@ test('Nova learns a voice, speaks with it, and forgets it', async ({ baseURL }) 
   for (const line of [1, 2, 3]) {
     await page.getByRole('button', { name: `Line ${line}`, exact: true }).click();
     await page.getByRole('button', { name: 'Record this line' }).click();
+    // Not before the microphone has really started.
+    await expect(page.getByRole('button', { name: 'Done' })).toBeVisible();
     await page.waitForTimeout(3000);
     // It may have stopped by itself already.
     await page

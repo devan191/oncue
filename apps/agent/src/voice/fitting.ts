@@ -1,12 +1,14 @@
 import { clarity, normalise, toFloat, toInt16, trim } from './dsp.ts';
 import { LONGEST_REFERENCE, VOICE_RATE } from './pocket.ts';
 import { average, similarity } from './speaker.ts';
-import type { VoiceEngine } from './studio.ts';
+import type { VoiceEngine, VoiceSpeaker } from './studio.ts';
 
 export interface Clip {
   id: string;
   recorded: boolean;
   audio: Int16Array;
+  /** What the person read out. Unknown for moments from a meeting. */
+  words?: string;
 }
 export interface Fitted {
   reference: Int16Array;
@@ -14,6 +16,12 @@ export interface Fitted {
   sample: Int16Array;
   match: number;
   seconds: number;
+}
+/** A copy that an online service speaks with. Nothing here can measure how close it is. */
+export interface FittedOnline {
+  reference: Int16Array;
+  words: string;
+  sample: Int16Array;
 }
 
 /** A reason the person can do something about. */
@@ -26,6 +34,11 @@ const TRY_OUT = [
   "Hmm, I'm not sure about that one. Could you tell me a bit more about what went wrong?",
 ];
 const GAP = new Float32Array(VOICE_RATE * 0.25);
+/** Between 10 and 30 seconds are recommended. It is sent with every sentence, so not more than it needs. */
+const LONGEST_ONLINE = 18 * VOICE_RATE;
+const EMPTY = 'The recordings are empty. Check your microphone and record again.';
+const NOISY = 'There is too much noise in the recordings. Try a quieter room, closer to the microphone.';
+const TOO_NOISY = 0.15;
 
 interface Heard extends Clip {
   sound: Float32Array;
@@ -54,11 +67,8 @@ export async function fitVoice(
     heard.push({ ...clip, sound, print: await engine.embed(toInt16(sound)), worth: how.score });
   }
   const recorded = heard.filter((c) => c.recorded);
-  if (recorded.length === 0)
-    throw new VoiceProblem('The recordings are empty. Check your microphone and record again.');
-  if (recorded.every((c) => c.worth < 0.15)) {
-    throw new VoiceProblem('There is too much noise in the recordings. Try a quieter room, closer to the microphone.');
-  }
+  if (recorded.length === 0) throw new VoiceProblem(EMPTY);
+  if (recorded.every((c) => c.worth < TOO_NOISY)) throw new VoiceProblem(NOISY);
   // Everything is held against what the person recorded themselves. Meetings only add to it.
   const anchor = average(recorded.map((c) => c.print));
   const others = (c: Heard) => average(recorded.filter((x) => x !== c).map((x) => x.print));
@@ -105,6 +115,45 @@ export async function fitVoice(
   }
 }
 
+/**
+ * The same for an online service: whole lines, clearest first, with the words that were read. Only lines
+ * that were recorded for this are used, never moments from a meeting.
+ */
+export async function fitOnline(speaker: VoiceSpeaker, clips: Clip[], introduction: string): Promise<FittedOnline> {
+  const lines = clips
+    .flatMap(({ recorded, words, audio }) => {
+      const sound = recorded && words ? normalise(trim(toFloat(audio), VOICE_RATE), VOICE_RATE) : new Float32Array();
+      return words && sound.length >= VOICE_RATE ? [{ words, sound, worth: clarity(sound, VOICE_RATE).score }] : [];
+    })
+    .sort((a, b) => b.worth - a.worth);
+  if (lines.length === 0) throw new VoiceProblem(EMPTY);
+  if ((lines[0]?.worth ?? 0) < TOO_NOISY) throw new VoiceProblem(NOISY);
+  const chosen: typeof lines = [];
+  let length = 0;
+  for (const line of lines) {
+    const longer = length + line.sound.length + GAP.length;
+    if (chosen.length > 0 && longer > LONGEST_ONLINE) continue;
+    chosen.push(line);
+    length = longer;
+  }
+  const reference = new Int16Array(length);
+  let at = 0;
+  for (const { sound } of chosen) {
+    reference.set(toInt16(sound), at);
+    at += sound.length + GAP.length;
+  }
+  const words = chosen.map((l) => l.words).join(' ');
+  const key = 'fitting-online';
+  await speaker.listen(key, reference, words);
+  try {
+    const sample = await say(speaker, key, introduction);
+    if (sample.length < VOICE_RATE) throw new Error('made no sound');
+    return { reference, words, sample };
+  } finally {
+    speaker.forget(key);
+  }
+}
+
 /** Different ways to fill them. */
 function candidates(clips: Heard[], print: Float32Array): Int16Array[] {
   const near = (c: Heard) => similarity(c.print, print);
@@ -141,7 +190,7 @@ function candidates(clips: Heard[], print: Float32Array): Int16Array[] {
   return out;
 }
 
-async function say(engine: VoiceEngine, key: string, text: string): Promise<Int16Array> {
+async function say(engine: VoiceSpeaker, key: string, text: string): Promise<Int16Array> {
   const parts: Int16Array[] = [];
   let length = 0;
   for await (const c of engine.speak(key, text)) {

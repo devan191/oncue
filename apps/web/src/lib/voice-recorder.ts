@@ -17,6 +17,8 @@ const WORKLET = `registerProcessor('take', class extends AudioWorkletProcessor {
   process([input]) { if (input[0]) this.port.postMessage(input[0].slice()); return true; }
 });`;
 
+const SLOWEST_START_MS = 6000;
+
 /** `onLevel` gets the loudness, 0 to 1, about 40 times a second. */
 export async function record(onLevel: (level: number) => void): Promise<Recorder> {
   const { micId } = getSettings();
@@ -48,8 +50,14 @@ export async function record(onLevel: (level: number) => void): Promise<Recorder
   } finally {
     URL.revokeObjectURL(url);
   }
+  let heard = () => {};
+  const started = new Promise<void>((resolve) => {
+    heard = resolve;
+    setTimeout(resolve, SLOWEST_START_MS);
+  });
   const node = new AudioWorkletNode(context, 'take', { numberOfOutputs: 0 });
   node.port.onmessage = ({ data }: MessageEvent<Float32Array>) => {
+    heard();
     if (length > context.sampleRate * VOICE_CLIP_MAX_SECONDS) return;
     parts.push(data);
     length += data.length;
@@ -61,6 +69,8 @@ export async function record(onLevel: (level: number) => void): Promise<Recorder
     }
   };
   context.createMediaStreamSource(stream).connect(node);
+  // Some computers take two or three seconds. Whoever starts reading before that loses the first words.
+  await started;
 
   return {
     cancel: release,

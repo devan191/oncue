@@ -7,7 +7,8 @@ import {
   VOICE_SAMPLE_RATE,
   VoiceClipQuery,
   VoiceConsentBody,
-  type VoiceView,
+  type VoiceMaker,
+  type VoiceResponse,
 } from '@interject/contracts';
 import { JOBS_CHANNEL, schema } from '@interject/db';
 import { and, asc, count, eq, sql } from 'drizzle-orm';
@@ -15,7 +16,7 @@ import type { FastifyInstance, FastifyReply } from 'fastify';
 import type { AppContext } from '../app.ts';
 import { HttpError, notFound, parse } from '../errors.ts';
 
-const { voices, voiceClips, meetings } = schema;
+const { voices, voiceClips, voiceMakers, meetings } = schema;
 
 /** The sound inside a WAV file, if it is the one kind this app records. */
 export function readWav(file: Buffer): Buffer | null {
@@ -64,7 +65,16 @@ export function writeWav(sound: Buffer): Buffer {
 export async function voiceRoutes(app: FastifyInstance, ctx: AppContext) {
   const { db } = ctx.handle;
 
-  const view = async (userId: string): Promise<{ voice: VoiceView | null }> => {
+  /** What an agent has said lately. One that copies voices itself wins: then nothing has to leave the server. */
+  const maker = async (): Promise<VoiceMaker | null> => {
+    const rows = await db
+      .select({ maker: voiceMakers.maker })
+      .from(voiceMakers)
+      .where(sql`${voiceMakers.seenAt} > now() - interval '10 minutes'`);
+    return rows.find((r) => r.maker === 'here')?.maker ?? rows[0]?.maker ?? null;
+  };
+  const view = async (userId: string): Promise<VoiceResponse> => {
+    const by = await maker();
     const [row] = await db
       .select({
         status: voices.status,
@@ -75,11 +85,16 @@ export async function voiceRoutes(app: FastifyInstance, ctx: AppContext) {
         match: voices.match,
         version: voices.version,
         history: voices.history,
-        usable: sql<boolean>`${voices.reference} is not null`,
+        onlineAgreed: sql<boolean>`${voices.onlineAgreedAt} is not null`,
+        // The online service cannot use a copy that was made here, because it needs to know the words.
+        usable:
+          by === 'online'
+            ? sql<boolean>`${voices.reference} is not null and ${voices.referenceWords} is not null and ${voices.onlineAgreedAt} is not null`
+            : sql<boolean>`${voices.reference} is not null`,
       })
       .from(voices)
       .where(eq(voices.userId, userId));
-    if (!row) return { voice: null };
+    if (!row) return { voice: null, maker: by };
     const clips = await db
       .select({
         id: voiceClips.id,
@@ -99,6 +114,7 @@ export async function voiceRoutes(app: FastifyInstance, ctx: AppContext) {
         agreedAt: row.agreedAt.toISOString(),
         clips: clips.map((c) => ({ ...c, createdAt: c.createdAt.toISOString() })),
       },
+      maker: by,
     };
   };
   const mine = async (userId: string) => {
@@ -127,8 +143,17 @@ export async function voiceRoutes(app: FastifyInstance, ctx: AppContext) {
 
   app.put('/', async (req) => {
     const user = await ctx.requireUser(req);
-    parse(VoiceConsentBody, req.body);
+    const { online } = parse(VoiceConsentBody, req.body);
     await db.insert(voices).values({ userId: user.id }).onConflictDoNothing();
+    if (online) {
+      await db
+        .update(voices)
+        .set({ onlineAgreedAt: sql`coalesce(${voices.onlineAgreedAt}, now())` })
+        .where(eq(voices.userId, user.id));
+      // Somebody who recorded their voice before does not have to do it again.
+      const now = await view(user.id);
+      if (!now.voice?.usable && (await recordedLines(user.id)) >= VOICE_LINES_NEEDED) await queue(user.id);
+    }
     return view(user.id);
   });
 
@@ -143,7 +168,7 @@ export async function voiceRoutes(app: FastifyInstance, ctx: AppContext) {
   app.delete('/', async (req) => {
     const user = await ctx.requireUser(req);
     await db.delete(voices).where(eq(voices.userId, user.id));
-    return { voice: null };
+    return view(user.id);
   });
 
   app.addContentTypeParser('audio/wav', { parseAs: 'buffer', bodyLimit: VOICE_CLIP_MAX_BYTES }, (_req, body, done) =>
@@ -198,7 +223,15 @@ export async function voiceRoutes(app: FastifyInstance, ctx: AppContext) {
       const enough = (await recordedLines(user.id)) >= VOICE_LINES_NEEDED;
       await db
         .update(voices)
-        .set({ status: 'empty', reference: null, sample: null, print: null, match: null, problem: '' })
+        .set({
+          status: 'empty',
+          reference: null,
+          referenceWords: null,
+          sample: null,
+          print: null,
+          match: null,
+          problem: '',
+        })
         .where(eq(voices.userId, user.id));
       if (enough) await queue(user.id);
     }

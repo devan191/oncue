@@ -47,7 +47,7 @@ cd oncue
 sudo bash scripts/server.sh
 ```
 
-It asks for the web address, your Deepgram, AssemblyAI (optional) and Groq keys, and where LiveKit should run. It then installs Docker, downloads OnCue, starts it, gets a certificate and prints the address with an **invite code**. People need that code to create an account, so strangers cannot use up your AI credit. Guests only need a meeting link.
+It asks for the web address, your Deepgram and Groq keys, the optional ones (AssemblyAI, Tavily, Fish Audio), and where LiveKit should run. It then installs Docker, downloads OnCue, starts it, gets a certificate and prints the address with an **invite code**. People need that code to create an account, so strangers cannot use up your AI credit. Guests only need a meeting link.
 
 ### LiveKit: here or in the cloud?
 
@@ -59,10 +59,43 @@ It asks for the web address, your Deepgram, AssemblyAI (optional) and Groq keys,
 
 LiveKit Cloud is the easier start. To switch later, edit `.env.prod` as `.env.prod.example` shows and run the script again.
 
+## Updates
+
+They install themselves. Every ten minutes the server looks for a new version, and installs it once GitHub has tested and published it and nobody is in a call. So whoever can push to the `main` branch controls the server: protect that GitHub account with two-factor authentication.
+
+```bash
+journalctl -u oncue-update -n 20                  # what it did
+sudo systemctl disable --now oncue-update.timer   # stop doing it, until the script runs again
+```
+
+A server that builds its own version (`--build`) does not update by itself.
+
+## Backups
+
+The database holds everything except keys: accounts, meetings, notes, photos and voices. It is saved every day at 21:00 UTC to `/var/backups/oncue`, and the last 14 are kept.
+
+They are on the same disk as the database, so copy them elsewhere too. On Windows, this fetches the newest one, checks that it arrived whole and keeps the last 30:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\fetch-backup.ps1 -Server azureuser@1.2.3.4 -Key C:\Users\you\.ssh\key.pem
+```
+
+To put one back, on the server. This replaces everything that is there now, so it saves that first:
+
+```bash
+sudo bash scripts/server-backup.sh
+prod stop api agent web
+prod exec -T postgres psql -q -U interject -d postgres -c 'drop database interject' -c 'create database interject'
+sudo gunzip -c /var/backups/oncue/oncue-DATE.sql.gz | prod exec -T postgres psql -q -v ON_ERROR_STOP=1 -U interject interject
+prod up -d --no-build
+```
+
+(`prod` is defined below.)
+
 ## Looking after it
 
 ```bash
-# Update
+# Update now
 git pull && sudo bash scripts/server.sh
 
 # Run your own changes instead of the published version
@@ -76,8 +109,8 @@ alias prod='sudo docker compose -f docker-compose.prod.yml --env-file .env.prod'
 prod ps
 prod logs --tail 100 -f agent api
 
-# Back up the database
-prod exec -T postgres pg_dump -U interject interject | gzip > backup.sql.gz
+# Back up the database now
+sudo bash scripts/server-backup.sh
 ```
 
 Do not delete `.env.prod`: it holds the database password. Database changes are applied before a new version starts, and agents hand their calls over before they stop.
@@ -93,7 +126,9 @@ Do not delete `.env.prod`: it holds the database password. Database changes are 
 
 ## Speaking in your own voice
 
-Optional. The models need about 1 GB of memory and a processor core to themselves while Nova speaks, so the smallest free servers are too small for them.
+Optional, and there are two ways. [How they differ](voice.md).
+
+**On the server.** Nothing leaves it. The models need about 1 GB of memory and a processor core to themselves while Nova speaks, so the smallest free servers are too small for them.
 
 ```bash
 prod exec agent node scripts/voice-setup.mjs
@@ -101,6 +136,8 @@ prod restart agent
 ```
 
 They are kept in a volume and survive updates.
+
+**With Fish Audio.** For small servers. Recordings of the people who agree to it are sent to that company. Make a free key at [fish.audio](https://fish.audio/app/api-keys/), put it into `.env.prod` as `FISH_API_KEY=…` and run the script again.
 
 ## More capacity
 
