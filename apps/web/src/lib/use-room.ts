@@ -80,6 +80,10 @@ export interface FloatingReaction {
 
 const isAgentId = (id: string) => id.startsWith(AGENT_IDENTITY_PREFIX);
 const RELIABLE = { reliable: true, topic: TOPIC };
+/** The news that somebody has joined and what they send take different ways, up to 0.1 seconds apart in tests. */
+const NEWS_SPREADS_MS = 500;
+const LONGEST_HOLD_MS = 5000;
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 let counter = 0;
 
 /**
@@ -121,6 +125,8 @@ export function useRoom(
 
   const slots = useRef(new Map<string, number>());
   const handUp = useRef(false);
+  /** Done when the others know that this person is here. Whatever arrives before that is dropped, as from nobody. */
+  const known = useRef<Promise<unknown>>(Promise.resolve());
   const latest = useRef({ onLeft, start });
   latest.current.onLeft = onLeft;
 
@@ -231,6 +237,10 @@ export function useRoom(
     setRoom(room);
     let active = true;
     const sinks = new Map<string, HTMLMediaElement>();
+    known.current = Promise.race([
+      room.localParticipant.waitUntilActive().then(() => sleep(NEWS_SPREADS_MS)),
+      new Promise<void>((r) => room.once(RoomEvent.Connected, () => r())).then(() => sleep(LONGEST_HOLD_MS)),
+    ]);
 
     const refresh = () => {
       if (!active) return;
@@ -416,10 +426,13 @@ export function useRoom(
       refresh();
       setNeedsTap(!room.canPlaybackAudio);
       const me = room.localParticipant;
-      // Each on its own, so a missing camera does not cost you your microphone. Errors become toasts.
-      if (start.mic) await me.setMicrophoneEnabled(true).catch(() => {});
-      // The camera was closed a moment ago, before the call. Some browsers cannot open it again right away.
-      if (start.camera) await switchCamera(room, true, true);
+      // Each on its own and both at once: a missing camera does not cost you your microphone, and a microphone
+      // that takes seconds to start does not keep your picture away. Errors become toasts.
+      await Promise.all([
+        start.mic && me.setMicrophoneEnabled(true).catch(() => {}),
+        // The camera was closed a moment ago, before the call. Some browsers cannot open it again right away.
+        start.camera && switchCamera(room, true, true),
+      ]);
       refresh();
     }, 0);
 
@@ -470,8 +483,13 @@ export function useRoom(
 
   const me = room?.localParticipant;
   const send = useCallback(
-    (m: PeerMessage | ClientMessage) => void me?.publishData(encodeMessage(m), RELIABLE).catch(() => {}),
-    [me],
+    (m: PeerMessage | ClientMessage) =>
+      void known.current
+        .then(() => me?.publishData(encodeMessage(m), RELIABLE))
+        .catch(() => {
+          if (m.t === 'chat') toast('Your message could not be sent. Check your connection.', { bad: true });
+        }),
+    [me, toast],
   );
 
   const actions = useMemo(

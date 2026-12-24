@@ -64,7 +64,8 @@ const worker = new Worker({
   emptyTimeoutMs: 15_000,
   speculative: false,
   // The real models are slow for a test. Set SCRIPTED_VOICES=real to hear them.
-  voices: process.env.SCRIPTED_VOICES === 'real' && voiceInstalled() ? new VoiceStudio() : new PitchEngine(),
+  // Real speech from a browser is no steady tone, and its pitch differs a lot from one recording to the next.
+  voices: process.env.SCRIPTED_VOICES === 'real' && voiceInstalled() ? new VoiceStudio() : new PitchEngine(2000),
   log,
 });
 for (const signal of ['SIGINT', 'SIGTERM'] as const)

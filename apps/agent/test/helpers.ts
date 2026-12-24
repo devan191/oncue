@@ -204,6 +204,9 @@ export class PitchEngine implements VoiceEngine {
   delayMs = 5;
   broken = false;
 
+  /** How many hertz apart two voices are when they count as quite different. */
+  constructor(private readonly apart = 100) {}
+
   private pitch(audio: Int16Array): number {
     let crossings = 0;
     let loud = 0;
@@ -221,7 +224,7 @@ export class PitchEngine implements VoiceEngine {
     this.known.set(key, this.pitch(recording));
   }
   async embed(recording: Int16Array): Promise<Float32Array> {
-    const angle = this.pitch(recording) / 100;
+    const angle = this.pitch(recording) / this.apart;
     return Float32Array.of(Math.cos(angle), Math.sin(angle));
   }
   async *speak(key: string, text: string, o: { signal?: AbortSignal; onStart?: () => void } = {}) {
